@@ -1949,9 +1949,9 @@ end;
 function TPasCodeInsightManager.GetLongestItem: string;
 begin
   // Per the interface doc this is the longest CLASS text ('constructor' vs
-  // 'var'), not the longest item - and 'constructor' is the widest word our
-  // class column ever shows.
-  Result := 'constructor';
+  // 'var'), not the longest item - the widest our class column shows is a
+  // write-only property's (DrawLine's cClassWidest).
+  Result := 'property (w)';
 end;
 
 procedure TPasCodeInsightManager.GetParameterList(
@@ -2817,9 +2817,14 @@ procedure TPasCodeInsightManager.DrawLine(Index: Integer; Canvas: TCanvas;
 const
   cPad = cRowPad;
   cEllipsis = '...';
+  // Every text the class column may hold at its widest - the server's
+  // access marks (PropertyAccessMark) and the longest kind word.
+  cClassWidest: array[0..2] of string = ('constructor', 'property (r)',
+    'property (w)');
 var
-  LClass, LName, LDetail, LTail, LOldName: string;
+  LClass, LName, LDetail, LTail, LOldName, LWide, LMark: string;
   LColWidth, LX, LTop, LMatch, LOldHeight, LLimit, LLo, LHi, LMid: Integer;
+  LMarkAt: Integer;
   LRun: string;
   LBase, LDim, LTypeColor, LForce, LBar, LOldBrush: TColor;
   LOldBrushStyle: TBrushStyle;
@@ -2879,10 +2884,15 @@ begin
   if Assigned(FShownObj) then
     LSpans := FShownObj.TypeSpansOf(Index);
 
-  // The class column is fixed-width - rows must align down the list, and
-  // 'constructor' is the widest word the column ever holds.
+  // The class column is fixed-width - rows must align down the list - and
+  // as wide as the widest text it can hold, measured: since 0.95.3 that is
+  // 'property (r)' / 'property (w)', a character past 'constructor', and a
+  // fixed 'constructor' width ran the mark into the name.
   Canvas.Font.Style := [];
-  LColWidth := Canvas.TextWidth('constructor') + 2 * cPad;
+  LColWidth := 0;
+  for LWide in cClassWidest do
+    LColWidth := Max(LColWidth, Canvas.TextWidth(LWide));
+  Inc(LColWidth, 2 * cPad);
 
   if not DoDraw then
   begin
@@ -2957,10 +2967,34 @@ begin
 
   // The class word in the editor's reserved-word colour, as the hint draws
   // its lead - regular weight, so the fixed column measured above holds.
+  // A property's access mark, ' (r)' / ' (w)', in grey after the word: a
+  // remark on the word, not part of it (Alex, 2026-11-25: grey, not the
+  // comment colour).
+  // Only a property's: other heads hold a space of their own ('class
+  // function').
+  if StartsText('property ', LClass) then
+    LMarkAt := Length('property ')   // the space, which the mark keeps
+  else
+    LMarkAt := 0;
+  if LMarkAt > 0 then
+  begin
+    LMark := Copy(LClass, LMarkAt, MaxInt);
+    LClass := Copy(LClass, 1, LMarkAt - 1);
+  end
+  else
+    LMark := '';
   Canvas.Font.Color := EditorSyntaxColor(atReservedWord, LDim);
   if LForce <> clNone then
     Canvas.Font.Color := LForce;
   Canvas.TextOut(LX, LTop, LClass);
+  if LMark <> '' then
+  begin
+    Inc(LX, Canvas.TextWidth(LClass));
+    Canvas.Font.Color := clGray;
+    if LForce <> clNone then
+      Canvas.Font.Color := LForce;
+    Canvas.TextOut(LX, LTop, LMark);
+  end;
   LX := Rect.Left + LColWidth;
 
   // The name, bold, with the part the filter matched UNDERLINED - the native

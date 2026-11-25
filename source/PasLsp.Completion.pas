@@ -1891,6 +1891,86 @@ begin
   end;
 end;
 
+{ The access mark of a property row: ' (r)' read-only (a `read` and no
+  `write`), ' (w)' write-only, '' for read-write and wherever it cannot tell.
+  A typeless redeclaration (`property Items;`, republished) takes the
+  accessors up the redeclaration chain (PropertyRedeclPrev) to the typed
+  declaration - a redeclaration may add one of its own. A dispinterface's
+  `readonly` / `writeonly` say it outright; `implements` and an unreadable
+  link (text released and not rehydrated, a chain that does not resolve, an
+  overlay redeclaration with no project model to climb) are no verdict. The
+  same reading as PasTree's E2129/E2130 checks (PropertyHasAccessor), which
+  are the dcc-probed rules. }
+function PropertyAccessMark(AProject: TPasSemaProject;
+  AOverlay: TPasSemaModel; AMid, ASym: Integer): string;
+var
+  LModel: TPasSemaModel;
+  LDecl, LSpec, LDepth, LPrevMid, LPrevSym: Integer;
+  LRead, LWrite: Boolean;
+begin
+  Result := '';
+  LRead := False;
+  LWrite := False;
+  for LDepth := 1 to 16 do
+  begin
+    if ASym = NIL_SYM then
+      Exit;
+    if AMid < 0 then
+      LModel := AOverlay
+    else if AProject = nil then
+      Exit
+    else
+    begin
+      LModel := AProject.Model(AMid);
+      if (LModel <> nil) and LModel.Demoted and
+         not AProject.EnsureHydrated(AMid) then
+        Exit;
+    end;
+    if (LModel = nil) or LModel.Demoted or
+       (LModel.Symbols[ASym].Kind <> skProperty) then
+      Exit;
+    LDecl := LModel.Symbols[ASym].DeclNode;
+    if LDecl = NIL_NODE then
+      Exit;
+    LDecl := LModel.Tree.Nodes[LDecl].Parent;
+    if (LDecl = NIL_NODE) or
+       (LModel.Tree.Nodes[LDecl].Kind <> nkPropertyDecl) then
+      Exit;
+    LSpec := LModel.Tree.Nodes[LDecl].FirstChild;
+    while LSpec <> NIL_NODE do
+    begin
+      if LModel.Tree.Nodes[LSpec].Kind = nkPropSpec then
+      begin
+        if LModel.Tree.NodeTextEquals(LSpec, 'readonly') then
+          Exit(' (r)');
+        if LModel.Tree.NodeTextEquals(LSpec, 'writeonly') then
+          Exit(' (w)');
+        if LModel.Tree.NodeTextEquals(LSpec, 'implements') then
+          Exit;
+        if LModel.Tree.NodeTextEquals(LSpec, 'read') then
+          LRead := True
+        else if LModel.Tree.NodeTextEquals(LSpec, 'write') then
+          LWrite := True;
+      end;
+      LSpec := LModel.Tree.Nodes[LSpec].NextSibling;
+    end;
+    // A property with a type of its own is where the chain ends.
+    if LModel.Symbols[ASym].TypeNode <> NIL_NODE then
+    begin
+      if LRead and not LWrite then
+        Result := ' (r)'
+      else if LWrite and not LRead then
+        Result := ' (w)';
+      Exit;
+    end;
+    if (AMid < 0) or
+       not AProject.PropertyRedeclPrev(AMid, ASym, LPrevMid, LPrevSym) then
+      Exit;
+    AMid := LPrevMid;
+    ASym := LPrevSym;
+  end;
+end;
+
 function TLspCompletionEngine.CompleteAt(const AFileName, AText: string;
   APasLine, APasCol: Integer; AProject: TPasSemaProject;
   AProjectMid: Integer): TLspCompletionAnswer;
@@ -1908,6 +1988,7 @@ var
   LWithTypes: Boolean;
   LValueTypes: TArray<string>;
   LValueModel: TPasSemaModel;
+  LMark: string;
 begin
   Result := Default(TLspCompletionAnswer);
   Result.ReplaceColFrom := APasCol;
@@ -2009,6 +2090,19 @@ begin
         // stops at the token before the declaration for every undocumented
         // row, which is nearly all of them.
         LEntry.Doc := LCompletion.ItemDocComment(LItems[LIdx]);
+        // A read-only or write-only property says so in the RAD viewer's
+        // class column, 'property (r)' / 'property (w)' (Alex, 2026-11-25);
+        // read-write, the common case, stays plain - the class column falls
+        // back to the kind's word. After ItemDocComment, which brought a
+        // library unit's released text back.
+        if (LItems[LIdx].Kind = skProperty) and
+           (LItems[LIdx].Bucket <> cbKeyword) then
+        begin
+          LMark := PropertyAccessMark(AProject, LModel, LItems[LIdx].Mid,
+            LItems[LIdx].Sym);
+          if LMark <> '' then
+            LEntry.HeadWord := 'property' + LMark;
+        end;
         LEntry.Detail := ItemDetailText(LCompletion, AProject, LModel,
           LItems[LIdx], LWithTypes);
         if LItems[LIdx].Overloads > 0 then

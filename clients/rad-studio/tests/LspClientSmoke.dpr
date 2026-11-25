@@ -2258,6 +2258,57 @@ begin
     Result := Copy(GResultJson, LAt, LEnd - LAt);
 end;
 
+{ 5b-quater. A property's access mark rides data.head, the RAD list's class
+  column: 'property (r)' with a `read` and no `write`, 'property (w)' the
+  other way round, none for read-write. A typeless redeclaration answers by
+  the chain (RoHidden republished read-only, RwAdded given a `write`); the
+  unit's own class (TPaLocal) is answered from the buffer's overlay. }
+procedure TestCompletionPropertyAccess;
+var
+  LFile, LRow: string;
+  LLine, LChar, LIdx, LAt, LEnd: Integer;
+  LLabels, LHeads: TArray<string>;
+begin
+  Writeln('-- 5b-quater. completion: property access marks');
+  LFile := TPath.Combine(GFixtureDir, 'DemoPropAccessUse.pas');
+  for var LPass := 0 to 1 do
+  begin
+    if LPass = 0 then
+    begin
+      FindPos(LFile, 'AObj.RwBoth', 'RwBoth', LLine, LChar);
+      LLabels := ['RwBoth', 'RoGetter', 'WoSink', 'RoHidden', 'RwAdded'];
+      LHeads := ['', 'property (r)', 'property (w)', 'property (r)', ''];
+    end
+    else
+    begin
+      FindPos(LFile, 'ALocal.LocalRw', 'LocalRw', LLine, LChar);
+      LLabels := ['LocalRo', 'LocalRw'];
+      LHeads := ['property (r)', ''];
+    end;
+    Check(Ask('textDocument/completion', PositionParams(LFile, LLine, LChar)),
+      Format('completion answered after the dot (pass %d)', [LPass]));
+    for LIdx := 0 to High(LLabels) do
+    begin
+      // The row: its label up to the next row's.
+      LRow := '';
+      LAt := Pos('"label":"' + LLabels[LIdx] + '"', GResultJson);
+      if LAt > 0 then
+      begin
+        LEnd := Pos('"label":"', GResultJson, LAt + 1);
+        if LEnd = 0 then
+          LEnd := Length(GResultJson) + 1;
+        LRow := Copy(GResultJson, LAt, LEnd - LAt);
+      end;
+      if LHeads[LIdx] = '' then
+        Check(GOk and (LRow <> '') and not LRow.Contains('"head":'),
+          Format('%s is read-write, no mark: %s', [LLabels[LIdx], LRow]))
+      else
+        Check(GOk and LRow.Contains('"head":"' + LHeads[LIdx] + '"'),
+          Format('%s reads "%s": %s', [LLabels[LIdx], LHeads[LIdx], LRow]));
+    end;
+  end;
+end;
+
 { 5b-ter. The right side of a comparison: the values of the left side's type
   rank first (sortText leads with the match, data carries it for the RAD
   list), the others after, and a procedure is no operand at all. }
@@ -6912,6 +6963,7 @@ begin
       TestCompletion;
       TestCompletionGenericDetail;
       TestCompletionExpected;
+      TestCompletionPropertyAccess;
       TestHover;
       TestSignatureHelp;
       TestDocumentSymbol;

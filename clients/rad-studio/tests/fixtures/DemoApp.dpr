@@ -27,6 +27,8 @@ uses
   DemoAnnotateUse in 'DemoAnnotateUse.pas',
   DemoGenericDetail in 'DemoGenericDetail.pas',
   DemoGenericUse in 'DemoGenericUse.pas',
+  DemoPropAccessLib in 'DemoPropAccessLib.pas',
+  DemoPropAccessUse in 'DemoPropAccessUse.pas',
   DemoExpected in 'DemoExpected.pas',
   DemoMissingUnit in 'DemoMissingUnit.pas';
 
