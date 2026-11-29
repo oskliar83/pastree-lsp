@@ -186,9 +186,12 @@ type
     procedure BenchmarkFinished(AOk: Boolean; const AText: string);
     procedure FormatDefaultsClick(Sender: TObject);
     procedure FormatSwitchClick(Sender: TObject);
+    function ReflowContainer(AParent: TWinControl; AClientWidth: Integer): Integer;
+    procedure DpiChanged(Sender: TObject; OldDPI, NewDPI: Integer);
   public
     destructor Destroy; override;
     procedure BuildFormatTab;
+    procedure ReflowHints;
     procedure ShowFormatValues(const AValues: TFormatValues);
     function FormatValues: TFormatValues;
   end;
@@ -295,6 +298,132 @@ begin
   chkCompletionBoldNames.Enabled := LForced;
   // Fed only while PasTree is the provider - greyed otherwise, value kept.
   chkNativeErrorInsight.Enabled := LForced;
+  // The two hint texts are not the same length.
+  ReflowHints;
+end;
+
+{ THE WRAPPED HINT LABELS ARE LAID OUT AGAIN AT THE FORM'S REAL DPI. In the
+  .dfm each is an AutoSize + WordWrap TLabel with the next row placed right
+  under the height it has at 96 dpi. An auto-sized label shrinks its Width to
+  its longest wrapped line, that width is then scaled, and at 225% the scaled
+  font no longer breaks at the same words: the text takes a line more, the
+  label grows downwards and lies over the next row (seen on a 4K laptop,
+  2026-11-29). Scaling cannot fix what depends on where words break, so every
+  wrapped label gets a width from its container, the height its text needs
+  there, and whatever starts below it moves down by the difference. It only
+  ever grows a label, so running it again (a DPI change, a caption swapped
+  at run time) is harmless. Returns how far the container's content grew. }
+function TPasTreeSettingsForm.ReflowContainer(AParent: TWinControl;
+  AClientWidth: Integer): Integer;
+var
+  LItems: TArray<TControl>;
+  LItem, LOther: TControl;
+  LLabel: TLabel;
+  LIdx, LSwap, LDelta, LWidth: Integer;
+  LRect: TRect;
+begin
+  Result := 0;
+  SetLength(LItems, AParent.ControlCount);
+  for LIdx := 0 to AParent.ControlCount - 1 do
+    LItems[LIdx] := AParent.Controls[LIdx];
+  // Top to bottom: a label's growth moves the ones under it before their
+  // turn. A handful of controls per page - insertion sort.
+  for LIdx := 1 to High(LItems) do
+  begin
+    LItem := LItems[LIdx];
+    LSwap := LIdx - 1;
+    while (LSwap >= 0) and (LItems[LSwap].Top > LItem.Top) do
+    begin
+      LItems[LSwap + 1] := LItems[LSwap];
+      Dec(LSwap);
+    end;
+    LItems[LSwap + 1] := LItem;
+  end;
+
+  for LIdx := 0 to High(LItems) do
+  begin
+    LItem := LItems[LIdx];
+    LDelta := 0;
+    if (LItem is TLabel) and TLabel(LItem).WordWrap then
+    begin
+      LLabel := TLabel(LItem);
+      LLabel.AutoSize := False;
+      // 36 at 96 dpi is the right margin the pages were drawn with.
+      LWidth := Max(LLabel.Width,
+        AClientWidth - LLabel.Left - MulDiv(36, CurrentPPI, 96));
+      Canvas.Font := LLabel.Font;
+      LRect := Rect(0, 0, LWidth, 0);
+      DrawText(Canvas.Handle, PChar(LLabel.Caption), Length(LLabel.Caption),
+        LRect, DT_CALCRECT or DT_WORDBREAK or DT_EXPANDTABS);
+      LDelta := Max(0, LRect.Bottom - LLabel.Height);
+      LLabel.SetBounds(LLabel.Left, LLabel.Top, LWidth,
+        LLabel.Height + LDelta);
+    end
+    else if LItem is TGroupBox then
+    begin
+      LDelta := ReflowContainer(TGroupBox(LItem), LItem.ClientWidth);
+      LItem.Height := LItem.Height + LDelta;
+    end;
+    if LDelta = 0 then
+      Continue;
+    Inc(Result, LDelta);
+    for LSwap := LIdx + 1 to High(LItems) do
+    begin
+      LOther := LItems[LSwap];
+      if LOther.Top <= LItem.Top then
+        Continue;
+      // Held to the bottom edge (the Formatting tab's scroll box): it gives
+      // up the height instead of leaving the page.
+      if [akTop, akBottom] <= LOther.Anchors then
+        LOther.SetBounds(LOther.Left, LOther.Top + LDelta, LOther.Width,
+          Max(0, LOther.Height - LDelta))
+      else
+        LOther.Top := LOther.Top + LDelta;
+    end;
+  end;
+end;
+
+{ Every page; a page whose content no longer fits makes the dialog taller by
+  the worst overflow, the page control and the buttons with it. A hidden tab
+  sheet is not aligned until it is shown, so the pages are measured by the
+  page control's display rectangle rather than by their own. }
+type
+  // DisplayRect is protected.
+  TPageControlAccess = class(TPageControl);
+
+procedure TPasTreeSettingsForm.ReflowHints;
+var
+  LIdx, LCtl, LBottom, LOverflow: Integer;
+  LPage: TTabSheet;
+  LDisplay: TRect;
+begin
+  LDisplay := TPageControlAccess(pgcSettings).DisplayRect;
+  LOverflow := 0;
+  for LIdx := 0 to pgcSettings.PageCount - 1 do
+  begin
+    LPage := pgcSettings.Pages[LIdx];
+    if ReflowContainer(LPage, LDisplay.Width) = 0 then
+      Continue;
+    LBottom := 0;
+    for LCtl := 0 to LPage.ControlCount - 1 do
+      if not (akBottom in LPage.Controls[LCtl].Anchors) then
+        LBottom := Max(LBottom, LPage.Controls[LCtl].BoundsRect.Bottom);
+    LOverflow := Max(LOverflow,
+      LBottom + MulDiv(8, CurrentPPI, 96) - LDisplay.Height);
+  end;
+  if LOverflow > 0 then
+  begin
+    ClientHeight := ClientHeight + LOverflow;
+    pgcSettings.Height := pgcSettings.Height + LOverflow;
+    btnOK.Top := btnOK.Top + LOverflow;
+    btnCancel.Top := btnCancel.Top + LOverflow;
+  end;
+end;
+
+procedure TPasTreeSettingsForm.DpiChanged(Sender: TObject; OldDPI,
+  NewDPI: Integer);
+begin
+  ReflowHints;
 end;
 
 { Find References lives in the Find All submenu and nowhere else, so its
@@ -879,6 +1008,10 @@ begin
     LForm.chkClassCompleteClick(nil);
     LForm.chkFindAllClick(nil);
     LForm.chkHighlightTypesClick(nil);
+    // Last, with every caption in place; again if the dialog lands on a
+    // monitor of another DPI.
+    LForm.ReflowHints;
+    LForm.OnAfterMonitorDpiChanged := LForm.DpiChanged;
 
     if LForm.ShowModal <> mrOk then
       Exit;
