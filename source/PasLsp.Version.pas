@@ -567,7 +567,17 @@ const
   /// 0.212.2 (2026-11-18): an interface variable or typed constant of a
   /// unit inside a .dcp is read with its type; an older library prints
   /// __PasTreeUnresolved for each (an E2003 in its generated tab).
-  cMinPasTreeVersion = '0.212.2';
+  /// 0.226.4 (2026-11-29): hints and warnings - ReportOptions,
+  /// TPasDProj.WarnSwitches, TSemaDiag.Severity and CodePage are a compile
+  /// error before 0.221.0, but every library from there to the one that
+  /// ends that work compiles and silently reports only the messages it had
+  /// so far (no unused variable, no flow analysis, no E1030), and
+  /// WarnSwitches carries --inline:off since the inline hints.
+  /// 0.226.7 (2026-11-29): a module run over text-demoted units - an older
+  /// library faults in the hintuse pass on the first edit of a unit whose
+  /// checks read another unit's text (a PPINT row instead of the unit's
+  /// messages), or silently drops W1010, W1020, W1055, H2443 and others.
+  cMinPasTreeVersion = '0.226.7';
 
 /// <summary>
 /// One line naming the product version, the PasTree it was built against, and

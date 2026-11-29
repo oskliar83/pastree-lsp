@@ -2,7 +2,7 @@
   "name": "pastree-vscode",
   "displayName": "PasTree LSP (dev client)",
   "description": "Development client for the PasTree LSP server",
-  "version": "0.95.4",
+  "version": "0.96.0",
   "publisher": "pastree",
   "private": true,
   "engines": { "vscode": "^1.75.0" },
@@ -97,6 +97,16 @@
           "type": "boolean",
           "default": true,
           "description": "Analyze the IDE's library units (RTL, VCL, third-party) interface-only: about half the memory and a faster start, the project's own units answered exactly as before. A library unit is analyzed in full when it is opened, navigated into or needed by Unused Units. Off analyzes every unit in full. Takes effect when the server restarts."
+        },
+        "pastree.hints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Report the compiler's hints (H2xxx), under the project's own settings: the .dproj's Hints option and {$HINTS} in the source. Takes effect when the server restarts."
+        },
+        "pastree.warnings": {
+          "type": "boolean",
+          "default": true,
+          "description": "Report the compiler's warnings (W1xxx), under the project's own settings: the .dproj's warning options, {$WARNINGS} and {$WARN} in the source; a warning they raise to an error is reported as an error. Takes effect when the server restarts."
         },
         "pastree.searchPaths": {
           "type": "array",

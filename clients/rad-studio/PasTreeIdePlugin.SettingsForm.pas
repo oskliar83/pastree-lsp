@@ -24,7 +24,10 @@ unit PasTreeIdePlugin.SettingsForm;
   Manager choice (PasTree by default since 0.79.0) (PasTreeIdePlugin.CodeInsight),
   and since 0.83.0 whether a unit with a missing used unit reports its
   undeclared identifiers - a question of which errors are shown, beside
-  Errors Insight rather than on Diagnostics, which is the log. Highlighting came later, and IDE Fixes (0.59.0) holds
+  Errors Insight rather than on Diagnostics, which is the log.
+  Hints/Warnings (0.96.0) holds whether the analysis reports the compiler's
+  hints and its warnings at all, both on by default; which of them is the
+  project's own business (its options and directives). Highlighting came later, and IDE Fixes (0.59.0) holds
   what corrects the IDE's own behaviour rather than adding a feature - first
   the form designer's Explicit* properties (PasTreeIdePlugin.DfmExplicitFix),
   then the unchanged StyleElements of inherited forms (0.60.0,
@@ -153,6 +156,11 @@ type
     btnAnalyze: TButton;
     lblBenchmarkStatus: TLabel;
     tmrBenchmark: TTimer;
+    tsHintsWarnings: TTabSheet;
+    chkCompilerHints: TCheckBox;
+    lblCompilerHintsHint: TLabel;
+    chkCompilerWarnings: TCheckBox;
+    lblCompilerWarningsHint: TLabel;
     btnOK: TButton;
     btnCancel: TButton;
     procedure btnAnalyzeClick(Sender: TObject);
@@ -996,6 +1004,8 @@ begin
     LForm.chkCompletionBoldNames.Checked := LSettings.CompletionBoldNames;
     LForm.chkNoExplicitProps.Checked := LSettings.DfmNoExplicitProps;
     LForm.chkNoDefaultStyleElements.Checked := LSettings.DfmNoDefaultStyleElems;
+    LForm.chkCompilerHints.Checked := LSettings.CompilerHints;
+    LForm.chkCompilerWarnings.Checked := LSettings.CompilerWarnings;
     LForm.FillThreads(LSettings.AnalysisThreads);
     LForm.cbxParseMode.ItemIndex := Ord(not LSettings.LightLibraries);
     LForm.FFormatSwitch.Checked := LSettings.EnableFormat;
@@ -1049,6 +1059,8 @@ begin
     LSettings.CompletionBoldNames := LForm.chkCompletionBoldNames.Checked;
     LSettings.DfmNoExplicitProps := LForm.chkNoExplicitProps.Checked;
     LSettings.DfmNoDefaultStyleElems := LForm.chkNoDefaultStyleElements.Checked;
+    LSettings.CompilerHints := LForm.chkCompilerHints.Checked;
+    LSettings.CompilerWarnings := LForm.chkCompilerWarnings.Checked;
     LSettings.AnalysisThreads := LForm.SelectedThreads;
     LSettings.LightLibraries := LForm.cbxParseMode.ItemIndex <> 1;
     LSettings.EnableFormat := LForm.FFormatSwitch.Checked;

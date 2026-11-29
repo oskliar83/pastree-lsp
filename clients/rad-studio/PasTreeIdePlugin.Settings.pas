@@ -261,13 +261,20 @@ function LogAllIdeCrashes: Boolean;
 function PasTreeErrorSquigglesEnabled: Boolean;
 
 /// <summary>
-/// The highest LSP severity our underlines and their hint show (1 error,
-/// 2 warning, 3 information, 4 hint): the Error Insight level the user had
-/// before PasTree took the underlines over - the level ApplyErrorInsightChoice
-/// remembered when it set the IDE's to None. "Errors" is 1, "Errors and
-/// Warnings" 2, "Errors, Warnings and Hints" and "Everything" 4. Nothing
-/// remembered (the IDE's level was None already) shows everything. Until
-/// 0.73.7 everything was drawn whatever the user's level had been.
+/// The highest LSP severity our underlines, their hint and the Error Insight
+/// list show (1 error, 2 warning, 3 information, 4 hint): the Hints/Warnings
+/// tab's two switches - hints on shows everything, warnings alone up to 2,
+/// neither the errors alone (the analyzer's own "could not decide" rows are
+/// information and go with the hints).
+///
+/// NOT THE IDE'S ERROR INSIGHT LEVEL ANY MORE (0.96.0). From 0.73.7 this was
+/// the level the user had before PasTree took the underlines over, as
+/// ApplyErrorInsightChoice remembered it when it set the IDE's to None. That
+/// level is a value nobody can see or change while PasTree draws - the
+/// IDE's own reads None - so with "Errors" remembered from years ago both
+/// switches of the new tab were on and no warning appeared anywhere, the
+/// analysis counting it and three places hiding it (Alex, 2026-11-29, the
+/// first IDE test). The remembered level is still what the IDE gets back.
 /// </summary>
 function PasTreeErrorMaxSeverity: Integer;
 
@@ -476,6 +483,12 @@ type
     // a path is fixed costs more than a name the missing unit declares
     // (Alex, 2026-11-03). See UndeclaredBehindMissingUnitsEnabled.
     UndeclaredBehindMissing: Boolean;
+    // Hints/Warnings tab: dcc's hints (H2xxx) and warnings (W1xxx) reported
+    // by the analysis, under the project's own settings ("hints",
+    // "warnings"). Default True for both (Alex, 2026-11-28). See
+    // CompilerHintsEnabled.
+    CompilerHints: Boolean;
+    CompilerWarnings: Boolean;
     // Format (Ctrl+D): PasTree's formatter in place of the IDE's, and its
     // style - one value per PasTreeIdePlugin.FormatText.cFormatOptions row,
     // stored under the Format subkey by the row's name.
@@ -517,6 +530,18 @@ function LightLibrariesEnabled: Boolean;
 /// server started with the other value.
 /// </summary>
 function UndeclaredBehindMissingUnitsEnabled: Boolean;
+
+/// <summary>
+/// The Hints/Warnings tab's two switches, sent as hints=false /
+/// warnings=false when off. Whether the ANALYSIS reports dcc's hints and
+/// warnings at all - which of them, and which as errors, is the project's
+/// (.dproj and directives) - and, with that, what the editor shows
+/// (PasTreeErrorMaxSeverity). They change what
+/// the analysis produces, so TLspSession restarts a server started with the
+/// other value.
+/// </summary>
+function CompilerHintsEnabled: Boolean;
+function CompilerWarningsEnabled: Boolean;
 
 /// <summary>Ctrl+D is PasTree's Format (PasTreeIdePlugin.Format); off hands
 /// the key back to the IDE's own formatter.</summary>
@@ -592,6 +617,8 @@ const
   cValueAnalysisThreads = 'AnalysisThreads';
   cValueLightLibraries = 'LightLibraries';
   cValueUndeclaredBehindMissing = 'UndeclaredBehindMissingUnits';
+  cValueCompilerHints = 'CompilerHints';
+  cValueCompilerWarnings = 'CompilerWarnings';
   cValueFormat = 'EnableFormat';
   // The formatter's style: a subkey, one value per cFormatOptions row under
   // the row's own name - the TPasFormatOptions field it is sent as.
@@ -795,6 +822,8 @@ begin
   Result.AnalysisThreads := 0;
   Result.LightLibraries := True;
   Result.UndeclaredBehindMissing := True;
+  Result.CompilerHints := True;
+  Result.CompilerWarnings := True;
   // The IDE's formatter replaced by default, like every other feature that
   // takes over an IDE key (the header); the switch hands Ctrl+D back.
   Result.EnableFormat := True;
@@ -868,6 +897,10 @@ begin
         ReadFlag(LReg, cValueLightLibraries, Result.LightLibraries);
       Result.UndeclaredBehindMissing := ReadFlag(LReg,
         cValueUndeclaredBehindMissing, Result.UndeclaredBehindMissing);
+      Result.CompilerHints :=
+        ReadFlag(LReg, cValueCompilerHints, Result.CompilerHints);
+      Result.CompilerWarnings :=
+        ReadFlag(LReg, cValueCompilerWarnings, Result.CompilerWarnings);
       Result.EnableFormat := ReadFlag(LReg, cValueFormat, Result.EnableFormat);
     finally
       LReg.CloseKey;
@@ -958,6 +991,9 @@ begin
           Ord(ASettings.LightLibraries));
         LReg.WriteInteger(cValueUndeclaredBehindMissing,
           Ord(ASettings.UndeclaredBehindMissing));
+        LReg.WriteInteger(cValueCompilerHints, Ord(ASettings.CompilerHints));
+        LReg.WriteInteger(cValueCompilerWarnings,
+          Ord(ASettings.CompilerWarnings));
         LReg.WriteInteger(cValueFormat, Ord(ASettings.EnableFormat));
       finally
         LReg.CloseKey;
@@ -1160,12 +1196,12 @@ end;
 
 function PasTreeErrorMaxSeverity: Integer;
 begin
-  case GErrorInsightSavedLevel of
-    1: Result := 1;   // Errors
-    2: Result := 2;   // Errors and Warnings
+  if CurrentSettings.CompilerHints then
+    Result := 4
+  else if CurrentSettings.CompilerWarnings then
+    Result := 2
   else
-    Result := 4;      // hints and everything, or nothing remembered
-  end;
+    Result := 1;
 end;
 
 function PasTreeInsightManagerEnabled: Boolean;
@@ -1658,6 +1694,16 @@ end;
 function UndeclaredBehindMissingUnitsEnabled: Boolean;
 begin
   Result := CurrentSettings.UndeclaredBehindMissing;
+end;
+
+function CompilerHintsEnabled: Boolean;
+begin
+  Result := CurrentSettings.CompilerHints;
+end;
+
+function CompilerWarningsEnabled: Boolean;
+begin
+  Result := CurrentSettings.CompilerWarnings;
 end;
 
 procedure SetSettingsSavedListener(const AListener: TProc);

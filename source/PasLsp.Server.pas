@@ -55,6 +55,16 @@ unit PasLsp.Server;
                   also hides every real typo in the unit. Changes what the
                   analysis produces, so a client changes it by restarting
                   the server
+    "hints", "warnings" - True (the default for both) reports the hints
+                  (H2xxx) and the warnings (W1xxx) dcc would report, under
+                  the settings the project gives the compiler: the .dproj's
+                  DCC_Hints / DCC_Warnings / DCC_<ID>, then the source's
+                  $HINTS, $WARNINGS and $WARN by position - a warning they
+                  raise to an error is an error (E1000). False for either
+                  reports none of that kind (PasTree's ReportOptions). Both
+                  False is the analysis as it was before 0.96.0. Changes
+                  what the analysis produces, so a client changes it by
+                  restarting the server
     "closure"     - True sends pastree/closure after an analysis whose file
                   set differs from the last one sent: every unit and include
                   file of the closure, so a client running one server per
@@ -94,7 +104,9 @@ uses
   PasTree.Dcp,
   PasTree.Types,
   PasTree.Preprocessor,
+  PasTree.Warnings,
   PasTree.Ast,
+  PasTree.Sema.Diagnostics,
   PasTree.Sema.Model,
   PasTree.Sema.Project,
   PasTree.Sema.Async,
@@ -272,6 +284,11 @@ type
     // ReportUndeclaredBehindMissingUnits, on the session and on every bare
     // project alike.
     FUndeclaredBehindMissing: Boolean;
+    // The "hints" and "warnings" options (default True for both): PasTree's
+    // ReportOptions, on the session and on every bare project alike. With
+    // either on, the .dproj's warning settings (FWarnSwitches, part of
+    // FSwitchStart) and code page (FCodePage) decide what is reported.
+    FReportOptions: TPasReportOptions;
     // The "closure" option (default False) and the `paths` array last sent in
     // pastree/closure - see PublishClosure.
     FClosureNotify: Boolean;
@@ -280,6 +297,9 @@ type
     // in pastree/diagnosticCounts - see PublishDiagnosticCounts.
     FCountsNotify: Boolean;
     FCountsSent: string;
+    // The internal failures (PPINT rows) already told to the user, one
+    // "unit: message" each - see ReportInternalFailures.
+    FInternalTold: TArray<string>;
     // THE WORKSPACE ESCALATED (PasTree's decision D9): a query found a full
     // analysis cheaper than the library bodies it needed and rebuilt the
     // project in full. The session stays full from then on - FLightPaths is
@@ -337,6 +357,12 @@ type
     // code was live - and CONSOLE was never defined for a console program's
     // units. Empty / dcc's default / False for a bare .dpr.
     FSwitches: TArray<string>;
+    // DCC_Hints, DCC_Warnings and the DCC_<ID> properties as the switches the
+    // DCC task passes (TPasDProj.WarnSwitches), joined to FSwitches for the
+    // start state, and DCC_CodePage - what the string conversion warnings
+    // are decided by; 0, also a bare .dpr's, is the system's ANSI code page.
+    FWarnSwitches: TArray<string>;
+    FCodePage: Cardinal;
     FSwitchStart: TPasOptState;
     FConsoleTarget: Boolean;
     // Analysis state (phase 2, all touched by the DISPATCHER thread only:
@@ -585,6 +611,7 @@ type
     procedure RefreshIncluders;
     procedure PublishClosure;
     procedure PublishDiagnosticCounts;
+    procedure ReportInternalFailures;
     function IsInclude(const APath: string): Boolean;
     function ModuleIncludeNote: string;
     function DiskNewerThanAnalysis(const APath: string): Boolean;
@@ -1208,7 +1235,8 @@ begin
   Result := [ADProj.MainSource, PlatformName(ADProj.Platform),
     Joined(ADProj.SearchPaths), Joined(ADProj.Defines), Joined(LFiles),
     Joined(ADProj.Namespaces), Joined(LAliases), Joined(ADProj.Switches),
-    BoolToStr(ADProj.ConsoleTarget, True), Joined(ADProj.Requires)];
+    BoolToStr(ADProj.ConsoleTarget, True), Joined(ADProj.Requires),
+    Joined(ADProj.WarnSwitches), UIntToStr(ADProj.CodePage)];
 end;
 
 { The CONSOLE the units compiled with program AModel get: its last live
@@ -1321,6 +1349,13 @@ begin
     FLightLibraries := AOptions.GetValue<Boolean>('lightLibraries', True);
     FUndeclaredBehindMissing :=
       AOptions.GetValue<Boolean>('undeclaredBehindMissingUnits', False);
+    // Absent or malformed reads as True for both: what dcc reports with no
+    // setting against it is what a client that says nothing gets.
+    FReportOptions := [];
+    if AOptions.GetValue<Boolean>('hints', True) then
+      Include(FReportOptions, roHints);
+    if AOptions.GetValue<Boolean>('warnings', True) then
+      Include(FReportOptions, roWarnings);
     FClosureNotify := AOptions.GetValue<Boolean>('closure', False);
     FCountsNotify := AOptions.GetValue<Boolean>('diagnosticCounts', False);
     FDiskWatch := AOptions.GetValue<Boolean>('diskWatch', True);
@@ -1383,6 +1418,8 @@ begin
   FInitConfig := LConfigStr;
   FProjectSig := nil;
   FSwitches := nil;
+  FWarnSwitches := nil;
+  FCodePage := 0;
   FConsoleTarget := False;
 
   if not ((LPlatformStr = '') or
@@ -1402,6 +1439,8 @@ begin
         FSearchPaths := LDProj.SearchPaths;
         FDefines := LDProj.Defines;
         FSwitches := LDProj.Switches;
+        FWarnSwitches := LDProj.WarnSwitches;
+        FCodePage := LDProj.CodePage;
         FConsoleTarget := LDProj.ConsoleTarget;
         FPackages := LDProj.Requires;
         // Every unit the project lists, main source included - see
@@ -1492,7 +1531,7 @@ begin
       Tell(2, 'PasTree: the libraryPaths setting is not a list of strings'
         + ' - ignored, so rename will not refuse library sources', True);
   end;
-  FSwitchStart := PasStartOptState(FSwitches);
+  FSwitchStart := PasStartOptState(FSwitches + FWarnSwitches);
   // After the project's directory and files are known: they are what the
   // light trees exclude.
   FLightPaths := LightTreesFor;
@@ -1503,7 +1542,8 @@ begin
   // the config the .dproj evaluated to), and the light mode.
   LogHeader(Format('configured: platform=%s compiler=%s main=%s paths=%d defines=%d'
     + ' libraryPaths=%d projectFiles=%d projectDir=%s; switches %s, console'
-    + ' target %s; light libraries %s; undeclared behind a missing unit %s',
+    + ' target %s; light libraries %s; undeclared behind a missing unit %s;'
+    + ' hints %s, warnings %s%s',
     [PlatformName(FPlatform), FormatFloat('0.0', FCompilerVersion,
        TFormatSettings.Invariant), FMainSource, Length(FSearchPaths),
      Length(FDefines), Length(FLibraryPaths), Length(FProjectFiles),
@@ -1516,7 +1556,11 @@ begin
          + ' answer needs its bodies', [Length(FLightPaths)]),
        IfThen(not FLightLibraries, 'off (lightLibraries=false)',
          'off, no library trees outside the project')),
-     IfThen(FUndeclaredBehindMissing, 'reported', 'not reported')]));
+     IfThen(FUndeclaredBehindMissing, 'reported', 'not reported'),
+     IfThen(roHints in FReportOptions, 'on', 'off (hints=false)'),
+     IfThen(roWarnings in FReportOptions, 'on', 'off (warnings=false)'),
+     IfThen(Length(FWarnSwitches) = 0, '',
+       ' (' + string.Join(' ', FWarnSwitches) + ')')]));
   // A ZERO HERE IS A REAL CONDITION, not a quiet default, so it says so in
   // the plain log rather than only in the detail block: with no library
   // trees declared, a rename that reaches into the RTL is planned and applied
@@ -1713,6 +1757,11 @@ begin
   // below inherits it.
   FSession.SetReportUnresolvedMembers(True);
   FSession.SetReportUndeclaredBehindMissingUnits(FUndeclaredBehindMissing);
+  // dcc's hints and warnings, and the code page its string conversion
+  // warnings are decided by. Carried by the project object like the two
+  // above, so the module and promotion paths inherit them.
+  FSession.SetReportOptions(FReportOptions);
+  FSession.SetCodePage(FCodePage);
   // A .dcu's generated text in the configured style - DcuFilterFromConfig.
   FSession.SetDcuTextFilter(DcuFilterFromConfig());
   // The "analysisThreads" 1 - see ApplyInitOptions.
@@ -3104,6 +3153,8 @@ begin
     Result.SetPackages(FPackages);
     Result.ReportUnresolvedMembers := True;
     Result.ReportUndeclaredBehindMissingUnits := FUndeclaredBehindMissing;
+    Result.ReportOptions := FReportOptions;
+    Result.CodePage := FCodePage;
     Result.DcuTextFilter := DcuFilterFromConfig();
     if FPoolWidth = 1 then
       Result.SingleThreaded := True;
@@ -3991,16 +4042,28 @@ begin
       [LWaited, IfThen(FProject <> nil, 'taken back', 'still held')]));
 end;
 
-// LSP DiagnosticSeverity from a PasTree diagnostic code. E/F are dcc's own
-// error classes; W maps to warning; everything else (PPIF/PPBAD/PPENC/PPINT,
-// our own "the ANALYZER could not decide" family) is information - calling
-// those errors in the USER's code would be a lie (the demo draws the same
-// line, DiagSeverityLabel).
-function DiagSeverity(const ACode: string): Integer;
+// LSP DiagnosticSeverity of a PasTree diagnostic. E/F are dcc's own error
+// classes - a warning the project's settings raise to an error arrives as
+// E1000 and is one; W maps to warning; a hint (TSemaDiag.Severity, PasTree
+// 0.218.0) and everything else (PPIF/PPBAD/PPENC/PPINT, our own "the
+// ANALYZER could not decide" family) is information - calling those errors
+// in the USER's code would be a lie (the demo draws the same line,
+// DiagSeverityLabel). PPINT alone is an error - see below. A HINT IS 3, NOT LSP's 4: VS Code draws a 4 as three
+// dots under the first characters and keeps it out of the Problems panel,
+// which is not what a compiler hint is; the RAD Studio client draws 3 and 4
+// alike. The code's letter still decides errors and warnings: Severity
+// calls PPIF a warning and PPBAD an error, and those stay information.
+function DiagSeverity(const ADiag: TSemaDiag): Integer;
 begin
-  if (ACode <> '') and CharInSet(ACode[1], ['E', 'F']) then
+  // A pass that failed inside the library: the unit is only partly
+  // analyzed, which is the loudest thing there is to say about it.
+  if ADiag.Code = 'PPINT' then
     Result := 1   // Error
-  else if (ACode <> '') and (ACode[1] = 'W') then
+  else if ADiag.Severity = svHint then
+    Result := 3   // Information
+  else if (ADiag.Code <> '') and CharInSet(ADiag.Code[1], ['E', 'F']) then
+    Result := 1   // Error
+  else if (ADiag.Code <> '') and (ADiag.Code[1] = 'W') then
     Result := 2   // Warning
   else
     Result := 3;  // Information
@@ -4024,6 +4087,45 @@ begin
   for LDoc in FDocs.All do
     PublishDiagnosticsFor(LDoc);
   PublishDiagnosticCounts;
+  ReportInternalFailures;
+end;
+
+{ AN EXCEPTION INSIDE THE LIBRARY IS SAID OUT LOUD (0.96.0). PasTree catches
+  a pass that faults and leaves a PPINT row on the unit - "Internal failure
+  in the hintuse pass: EAccessViolation ..." - with the rest of that unit's
+  analysis missing. Nothing carried it further: the row has no position (the
+  RAD Studio client dropped it), it was information, and an incremental run
+  logs no diagnostics, so an access violation on every keystroke looked like
+  a warning that went away (Alex, 2026-11-29). Now it is an error row on the
+  unit's first line (DiagSeverity, PublishDiagnosticsFor), and here it goes
+  to the log and to the user (window/showMessage - the IDE's Messages pane)
+  once per failure: again only after an analysis that did not have it. }
+procedure TLspServer.ReportInternalFailures;
+var
+  LMid, LIdx: Integer;
+  LModel: TPasSemaModel;
+  LNow: TArray<string>;
+  LKey: string;
+begin
+  if FProject = nil then
+    Exit;
+  LNow := nil;
+  for LMid := 0 to FProject.ModelCount - 1 do
+  begin
+    LModel := FProject.Model(LMid);
+    if LModel = nil then
+      Continue;
+    for LIdx := 0 to High(LModel.Diags) do
+      if LModel.Diags[LIdx].Code = 'PPINT' then
+      begin
+        LKey := ExtractFileName(FProject.ModelFile(LMid)) + ': ' +
+          LModel.Diags[LIdx].Msg;
+        LNow := LNow + [LKey];
+        if IndexStr(LKey, FInternalTold) < 0 then
+          Tell(1, 'PasTree: internal failure analyzing ' + LKey, True);
+      end;
+  end;
+  FInternalTold := LNow;
 end;
 
 (* pastree/diagnosticCounts - OURS (0.94.3), sent only to a client that asked
@@ -4056,7 +4158,7 @@ begin
     if LModel = nil then
       Continue;
     for LIdx := 0 to High(LModel.Diags) do
-      Inc(LCounts[DiagSeverity(LModel.Diags[LIdx].Code)]);
+      Inc(LCounts[DiagSeverity(LModel.Diags[LIdx])]);
   end;
   LParams := Format('{"errors":%d,"warnings":%d,"hints":%d}',
     [LCounts[1], LCounts[2], LCounts[3]]);
@@ -4121,6 +4223,90 @@ var
       ALine, ACol);
     AColTo := ACol + LTok.Len;
     Result := True;
+  end;
+
+  { A HINT OR WARNING STANDS WHERE dcc PRINTS IT, which is often the token
+    AFTER the construct it is about - the ';' after a converted expression
+    (W1057), the token after a call - while its node is the construct
+    (PasTree's hand-off, 2026-11-29: "the range to underline is the node").
+    True, with the node's span on its first line, for a row of that family
+    whose position lies outside its node; a row standing on its node (the
+    name used, a declaration's name) keeps the name's span the code below
+    finds. The family: an H or W code, and an E one whose number is a
+    warning's - a warning the project's settings raised to an error. }
+  function WarnNodeSpan(AModel: TPasSemaModel; const ADiag: TSemaDiag;
+    out ALine, ACol, AColTo: Integer): Boolean;
+  var
+    LFirst, LLast, LIdx, LTokLine, LTokCol, LEndLine, LEndCol: Integer;
+    LVis: TPasVisibleToken;
+    LTok: TPasToken;
+  begin
+    Result := False;
+    if (Length(ADiag.Code) < 2) or
+       not CharInSet(ADiag.Code[2], ['0'..'9']) then
+      Exit;
+    case ADiag.Code[1] of
+      'H', 'W': ;
+      'E':
+        if PasWarnIdOfNumber(StrToIntDef(Copy(ADiag.Code, 2, MaxInt), -1)) < 0 then
+          Exit;
+    else
+      Exit;
+    end;
+    if (ADiag.DeclNode < 0) or (ADiag.DeclNode > High(AModel.Tree.Nodes)) then
+      Exit;
+    LFirst := AModel.Tree.Nodes[ADiag.DeclNode].FirstToken;
+    LLast := AModel.Tree.Nodes[ADiag.DeclNode].LastToken;
+    if (LFirst < 0) or (LLast < LFirst) or
+       (LLast > High(AModel.Tree.Source.Visible)) then
+      Exit;
+    LVis := AModel.Tree.Source.Visible[LFirst];
+    if LVis.FileId <> ADiag.FileId then
+      Exit;
+    LTok := AModel.Tree.Source.Files[LVis.FileId].Tokens[LVis.TokenIndex];
+    AModel.Tree.Source.Files[LVis.FileId].OffsetToLineCol(LTok.Start,
+      ALine, ACol);
+    AColTo := ACol + LTok.Len;
+    // Where the node ends, to tell a row standing inside it.
+    LVis := AModel.Tree.Source.Visible[LLast];
+    if LVis.FileId <> ADiag.FileId then
+      Exit;
+    LTok := AModel.Tree.Source.Files[LVis.FileId].Tokens[LVis.TokenIndex];
+    AModel.Tree.Source.Files[LVis.FileId].OffsetToLineCol(
+      LTok.Start + LTok.Len, LEndLine, LEndCol);
+    if ((ADiag.Line > ALine) or
+        ((ADiag.Line = ALine) and (ADiag.Col >= ACol))) and
+       ((ADiag.Line < LEndLine) or
+        ((ADiag.Line = LEndLine) and (ADiag.Col < LEndCol))) then
+      Exit;
+    // The client draws one line: the node's tokens on its first.
+    for LIdx := LFirst + 1 to LLast do
+    begin
+      LVis := AModel.Tree.Source.Visible[LIdx];
+      if LVis.FileId <> ADiag.FileId then
+        Break;
+      LTok := AModel.Tree.Source.Files[LVis.FileId].Tokens[LVis.TokenIndex];
+      AModel.Tree.Source.Files[LVis.FileId].OffsetToLineCol(LTok.Start,
+        LTokLine, LTokCol);
+      if LTokLine <> ALine then
+        Break;
+      AColTo := LTokCol + LTok.Len;
+    end;
+    Result := AColTo > ACol;
+  end;
+
+  { DiagnosticTag for the rows that have one: 2 Deprecated for a deprecated
+    symbol's use, 1 Unnecessary for a declaration or a value nothing uses.
+    VS Code strikes the first through and fades the second; the RAD Studio
+    client does not read the member. }
+  function DiagTags(const ACode: string): string;
+  begin
+    if ACode = 'W1000' then
+      Result := ',"tags":[2]'
+    else if (ACode = 'H2164') or (ACode = 'H2219') or (ACode = 'H2077') then
+      Result := ',"tags":[1]'
+    else
+      Result := '';
   end;
 
   { Whether the diagnostic's position is ON a name rather than just past one.
@@ -4189,8 +4375,27 @@ begin
         // above. Logging them a second time only made the open documents'
         // subset look like the whole picture, which is the misreading that
         // cost a debugging session.
-        PasTreeToLsp(LModel.Diags[LIdx].Line, LModel.Diags[LIdx].Col,
-          LLine, LChar);
+        // W1079 (a $PUSHOPT still open) stands a line or two PAST the file's
+        // last, where dcc prints it, with no node: the last line then.
+        if (LFileId >= 0) and (LFileId <= High(LModel.Tree.Source.Files)) and
+           (LModel.Diags[LIdx].Line >
+             Length(LModel.Tree.Source.Files[LFileId].LineStarts)) then
+          PasTreeToLsp(Max(1,
+            Length(LModel.Tree.Source.Files[LFileId].LineStarts)), 1,
+            LLine, LChar)
+        else
+          PasTreeToLsp(LModel.Diags[LIdx].Line, LModel.Diags[LIdx].Col,
+            LLine, LChar);
+        // A ROW WITH NO POSITION - PPINT, a pass that failed inside the
+        // library - is the unit's, so it goes on its first line. It left
+        // as line -1, which the RAD Studio client drops: when a hint check
+        // faulted on an incremental run the unit's warnings vanished and
+        // the one row saying why was shown nowhere (Alex, 2026-11-29).
+        if (LLine < 0) or (LChar < 0) then
+        begin
+          LLine := 0;
+          LChar := 0;
+        end;
         // The range END: most diagnostics anchor on an identifier
         // (E2003 and family), and a one-character range draws as a
         // stub of a squiggle (first live run of the painted route,
@@ -4200,7 +4405,14 @@ begin
         // (a missing ';', a structural error) keeps the one-character
         // range, which is also what dcc's own caret amounts to.
         LEndChar := LChar + 1;
-        if LMainIsDoc and
+        // A hint or warning printed past its construct: the construct.
+        if WarnNodeSpan(LModel, LModel.Diags[LIdx], LNameLine, LNameCol,
+          LNameColTo) then
+        begin
+          PasTreeToLsp(LNameLine, LNameCol, LLine, LChar);
+          PasTreeToLsp(LNameLine, LNameColTo, LEndLine, LEndChar);
+        end
+        else if LMainIsDoc and
            DiagOnName(LModel, LModel.Diags[LIdx].Line,
              LModel.Diags[LIdx].Col) and
            FNav.IdentAt(LMid, LModel.Diags[LIdx].Line,
@@ -4236,11 +4448,11 @@ begin
         LItem := Format(
           '{"range":{"start":{"line":%d,"character":%d},' +
           '"end":{"line":%d,"character":%d}},' +
-          '"severity":%d,"code":%s,"source":"pastree","message":%s}',
+          '"severity":%d,"code":%s,"source":"pastree","message":%s%s}',
           [LLine, LChar, LLine, LEndChar,
-           DiagSeverity(LModel.Diags[LIdx].Code),
+           DiagSeverity(LModel.Diags[LIdx]),
            JsonQuote(LModel.Diags[LIdx].Code),
-           JsonQuote(LMsg)]);
+           JsonQuote(LMsg), DiagTags(LModel.Diags[LIdx].Code)]);
         if LSeen <> nil then
         begin
           if LSeen.IndexOf(LItem) >= 0 then

@@ -6645,6 +6645,194 @@ begin
   end;
 end;
 
+{ 5z-bis. HINTS AND WARNINGS (0.96.0), over projects of their own: dcc's
+  hints and warnings are reported by default, and the hints / warnings options
+  switch each kind off on its own. One $MESSAGE of each kind plus a use of a
+  deprecated routine of another unit; a name nothing declares is the row that
+  says the publish arrived, so "not shown" is read off a publish and not off
+  the silence before one. }
+procedure TestHintsWarnings(const AExe: string);
+
+  procedure Run(const ATag: string; ANoHints, ANoWarnings: Boolean);
+  var
+    LDir, LUnit, LLog, LName, LWhat, LKey: string;
+    LSaved, LOwn: TLspClient;
+    LOptions: TLspInitOptions;
+  begin
+    LDir := TPath.Combine(TPath.GetTempPath,
+      'pastree-hw' + ATag + '-' + IntToStr(GetCurrentProcessId));
+    if TDirectory.Exists(LDir) then
+      TDirectory.Delete(LDir, True);
+    TDirectory.CreateDirectory(LDir);
+    LLog := TPath.Combine(LDir, 'server.log');
+    LName := 'HwUnit' + ATag;
+    TFile.WriteAllText(TPath.Combine(LDir, 'HwMain.dpr'),
+      'program HwMain;'#13#10'uses ' + LName + ';'#13#10'begin'#13#10 +
+      '  Run;'#13#10'end.'#13#10);
+    TFile.WriteAllText(TPath.Combine(LDir, 'HwLib.pas'),
+      'unit HwLib;'#13#10'interface'#13#10 +
+      'procedure HwOld; deprecated;'#13#10'implementation'#13#10 +
+      'procedure HwOld;'#13#10'begin'#13#10'end;'#13#10'end.'#13#10);
+    LUnit := TPath.Combine(LDir, LName + '.pas');
+    TFile.WriteAllText(LUnit, 'unit ' + LName + ';'#13#10'interface'#13#10 +
+      'procedure Run;'#13#10'implementation'#13#10'uses HwLib;'#13#10 +
+      '{$MESSAGE HINT ''hw said as a hint''}'#13#10 +
+      '{$MESSAGE WARN ''hw said as a warning''}'#13#10 +
+      'procedure Run;'#13#10'var'#13#10'  HwAnsi: AnsiString;'#13#10 +
+      '  HwWide: string;'#13#10'begin'#13#10 +
+      '  HwOld;'#13#10'  HwWide := ''x'';'#13#10 +
+      '  HwAnsi := HwWide;'#13#10'  HwWide := string(HwAnsi);'#13#10 +
+      '  HwNothingDeclares;'#13#10'end;'#13#10'end.'#13#10);
+
+    LSaved := GClient;
+    LOwn := TLspClient.Create(AExe, ExtractFilePath(AExe),
+      procedure(const AText: string)
+      begin
+        Writeln('  [log] ' + AText);
+      end);
+    LOwn.OnNotification :=
+      procedure(const AMethod: string; AParams: TJSONValue)
+      begin
+        if (AMethod = 'textDocument/publishDiagnostics') and
+           Assigned(AParams) then
+          GDiagnostics.AddOrSetValue(
+            LowerCase(AParams.GetValue<string>('uri', '')), AParams.ToJSON);
+      end;
+    GClient := LOwn;
+    try
+      LOptions := Default(TLspInitOptions);
+      LOptions.ProjectFile := TPath.Combine(LDir, 'HwMain.dpr');
+      LOptions.Platform := 'Win32';
+      LOptions.SearchPaths := [LDir];
+      LOptions.LogFile := LLog;
+      LOptions.NoHints := ANoHints;
+      LOptions.NoWarnings := ANoWarnings;
+      LWhat := Format('hints %s, warnings %s',
+        [IfThen(ANoHints, 'off', 'on'), IfThen(ANoWarnings, 'off', 'on')]);
+      Check(LOwn.Start(LOptions), 'a server with ' + LWhat);
+      SendDidOpen(LUnit);
+      LName := LowerCase(LName) + '.pas';
+      Check(DiagShows(LName, 'HwNothingDeclares', True),
+        'the diagnostics arrived (' + LWhat + ')');
+      // The publish itself: a failed check below is read off this line.
+      if FindDiagOf(LName, LKey) then
+        Writeln('  -- ' + GDiagnostics[LKey]);
+      Check(DiagShows(LName, 'hw said as a hint', not ANoHints),
+        'the $MESSAGE hint follows the hints option');
+      Check(DiagShows(LName, 'hw said as a warning', not ANoWarnings) and
+        DiagShows(LName, 'W1000', not ANoWarnings),
+        'the $MESSAGE warning and the deprecated use follow the warnings'
+        + ' option');
+      if not ANoWarnings then
+      begin
+        // W1058 stands where dcc prints it - at the ';' after the converted
+        // expression - and its node is the expression: line 15 (0-based 14)
+        // "  HwAnsi := HwWide;", HwWide at characters 12..18.
+        Check(DiagShows(LName, '"range":{"start":{"line":14,"character":12},'
+          + '"end":{"line":14,"character":18}},"severity":2,"code":"W1058"',
+          True), 'a conversion warning underlines the converted expression');
+        Check(DiagShows(LName, 'is deprecated","tags":[2]', True),
+          'the deprecated use carries DiagnosticTag.Deprecated');
+      end;
+      Check(ContainsText(ReadLogFile(LLog), Format('; hints %s, warnings %s',
+        [IfThen(ANoHints, 'off (hints=false)', 'on'),
+         IfThen(ANoWarnings, 'off (warnings=false)', 'on')])),
+        'the configured line says which are reported');
+    finally
+      GClient := LSaved;
+      LOwn.Free;
+      if TDirectory.Exists(LDir) then
+        TDirectory.Delete(LDir, True);
+    end;
+  end;
+
+  { A FLOW WARNING SURVIVES AN EDIT. W1036 is a routine-end message, which
+    stops at a unit's first error - so a unit of its own, with none. The
+    full analysis reported it and the incremental run after the first edit
+    of the body lost it for good (Alex, 2026-11-29, the first IDE test: a
+    blank line removed and the warning never came back). }
+  procedure RunFlow;
+  var
+    LDir, LUnit, LText, LKey: string;
+    LSaved, LOwn: TLspClient;
+    LOptions: TLspInitOptions;
+  begin
+    LDir := TPath.Combine(TPath.GetTempPath,
+      'pastree-hwflow-' + IntToStr(GetCurrentProcessId));
+    if TDirectory.Exists(LDir) then
+      TDirectory.Delete(LDir, True);
+    TDirectory.CreateDirectory(LDir);
+    TFile.WriteAllText(TPath.Combine(LDir, 'HwFlowMain.dpr'),
+      'program HwFlowMain;'#13#10'uses HwFlow;'#13#10'begin'#13#10 +
+      '  Run(1);'#13#10'end.'#13#10);
+    LUnit := TPath.Combine(LDir, 'HwFlow.pas');
+    LText := 'unit HwFlow;'#13#10'interface'#13#10 +
+      'function Run(A: Integer): Integer;'#13#10'implementation'#13#10 +
+      'function Run(A: Integer): Integer;'#13#10'var'#13#10 +
+      '  HwTok: Integer;'#13#10'begin'#13#10'  if HwTok > 9 then'#13#10 +
+      '    A := 1;'#13#10'  HwTok := A;'#13#10'  Result := HwTok;'#13#10 +
+      'end;'#13#10'end.'#13#10;
+    TFile.WriteAllText(LUnit, LText);
+
+    LSaved := GClient;
+    LOwn := TLspClient.Create(AExe, ExtractFilePath(AExe),
+      procedure(const AText: string)
+      begin
+        Writeln('  [log] ' + AText);
+      end);
+    LOwn.OnNotification :=
+      procedure(const AMethod: string; AParams: TJSONValue)
+      begin
+        if (AMethod = 'textDocument/publishDiagnostics') and
+           Assigned(AParams) then
+          GDiagnostics.AddOrSetValue(
+            LowerCase(AParams.GetValue<string>('uri', '')), AParams.ToJSON);
+      end;
+    GClient := LOwn;
+    try
+      LOptions := Default(TLspInitOptions);
+      LOptions.ProjectFile := TPath.Combine(LDir, 'HwFlowMain.dpr');
+      LOptions.Platform := 'Win32';
+      LOptions.SearchPaths := [LDir];
+      LOptions.LogFile := TPath.Combine(LDir, 'server.log');
+      Check(LOwn.Start(LOptions), 'a server for the flow warning');
+      SendDidOpen(LUnit);
+      // "  if HwTok > 9 then" is line 9, 0-based 8.
+      Check(DiagShows('hwflow.pas', '"start":{"line":8,', True) and
+        DiagShows('hwflow.pas', '"code":"W1036"', True),
+        'the full analysis reports W1036 at the read');
+      if FindDiagOf('hwflow.pas', LKey) then
+        Writeln('  -- ' + GDiagnostics[LKey]);
+      // A blank line into the body: the row moves down one.
+      SendDidChange(LUnit, StringReplace(LText, 'begin'#13#10,
+        'begin'#13#10#13#10, []));
+      Check(DiagShows('hwflow.pas', '"start":{"line":9,', True) and
+        DiagShows('hwflow.pas', '"code":"W1036"', True),
+        'and the incremental run after an edit of the body still does');
+      if FindDiagOf('hwflow.pas', LKey) then
+        Writeln('  -- ' + GDiagnostics[LKey]);
+      // And out again.
+      SendDidChange(LUnit, LText);
+      Check(DiagShows('hwflow.pas', '"start":{"line":8,', True) and
+        DiagShows('hwflow.pas', '"code":"W1036"', True),
+        'nor does the edit undone lose it');
+    finally
+      GClient := LSaved;
+      LOwn.Free;
+      if TDirectory.Exists(LDir) then
+        TDirectory.Delete(LDir, True);
+    end;
+  end;
+
+begin
+  Writeln;
+  Writeln('=== 5z-bis. hints and warnings, and the options that drop them ===');
+  Run('A', False, False);
+  Run('B', True, False);
+  Run('C', False, True);
+  RunFlow;
+end;
+
 { 5c-bis. pastree/closure (0.92.0): the files the analysis compiles, which the
   package routes a file to the ACTIVE project by - a unit compiled through the
   search path is in no .dproj's list. Pinned: the program and its units are
@@ -6996,6 +7184,7 @@ begin
       TestDiskWatch(GExe);
       TestIncludeEdits(GExe);
       TestCompilerVersion(GExe);
+      TestHintsWarnings(GExe);
       // Empties the server log: after every section that reads it back.
       TestLogHeaderAfterClear;
       // These three each kill or replace the server, so they go last.

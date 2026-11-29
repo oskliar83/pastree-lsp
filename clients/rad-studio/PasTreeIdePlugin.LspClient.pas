@@ -148,6 +148,13 @@ type
     /// </summary>
     UndeclaredBehindMissingUnits: Boolean;
     /// <summary>
+    /// Sent as hints=false / warnings=false: dcc's hints (H2xxx) and warnings
+    /// (W1xxx) not reported. NEGATIVE, as NoLightLibraries is, so a record
+    /// nobody filled in asks for the server's default - both reported.
+    /// </summary>
+    NoHints: Boolean;
+    NoWarnings: Boolean;
+    /// <summary>
     /// Sent as closure=true: the server sends pastree/closure - the files its
     /// analysis compiles - after every analysis that changed them. The plugin
     /// routes a file to the active project by it (TLspSessionPool); False
@@ -647,6 +654,10 @@ begin
     LResult.AddPair('lightLibraries', TJSONBool.Create(False));
   if UndeclaredBehindMissingUnits then
     LResult.AddPair('undeclaredBehindMissingUnits', TJSONBool.Create(True));
+  if NoHints then
+    LResult.AddPair('hints', TJSONBool.Create(False));
+  if NoWarnings then
+    LResult.AddPair('warnings', TJSONBool.Create(False));
   if Closure then
     LResult.AddPair('closure', TJSONBool.Create(True));
   if DiagnosticCounts then

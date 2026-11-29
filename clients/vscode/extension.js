@@ -124,6 +124,9 @@ function activate(context) {
       analysisThreads: cfg.get('analysisThreads') || 0,
       // Default TRUE, as the server's: only an explicit false turns it off.
       lightLibraries: cfg.get('lightLibraries') !== false,
+      // dcc's hints and warnings, both default TRUE as the server's.
+      hints: cfg.get('hints') !== false,
+      warnings: cfg.get('warnings') !== false,
       // The user's own extra paths first, the IDE's after - same order the
       // RAD Studio package sends, and the same double role for the IDE's:
       // as searchPaths "look here", as libraryPaths "not the user's to

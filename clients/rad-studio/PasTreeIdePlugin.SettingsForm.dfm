@@ -455,6 +455,53 @@ object PasTreeSettingsForm: TPasTreeSettingsForm
         TabOrder = 6
       end
     end
+    object tsHintsWarnings: TTabSheet
+      Caption = 'Hints/Warnings'
+      ImageIndex = 6
+      object lblCompilerHintsHint: TLabel
+        Left = 35
+        Top = 41
+        Width = 392
+        Height = 45
+        Caption = 
+          'The compiler'#39's hints (H2xxx) are reported while you type. The p' +
+          'roject decides which: the Hints option of the project and {$HINT' +
+          'S ON/OFF} in the source are honoured, as in a build.'
+        WordWrap = True
+      end
+      object lblCompilerWarningsHint: TLabel
+        Left = 35
+        Top = 127
+        Width = 392
+        Height = 60
+        Caption = 
+          'The compiler'#39's warnings (W1xxx) are reported while you type. Th' +
+          'e project decides which: its Hints and Warnings options, {$WARNI' +
+          'NGS} and {$WARN} in the source are honoured, a warning they turn' +
+          ' into an error is shown as an error.'
+        WordWrap = True
+      end
+      object chkCompilerHints: TCheckBox
+        Left = 16
+        Top = 20
+        Width = 430
+        Height = 17
+        Caption = 'Report compiler hints'
+        Checked = True
+        State = cbChecked
+        TabOrder = 0
+      end
+      object chkCompilerWarnings: TCheckBox
+        Left = 16
+        Top = 106
+        Width = 430
+        Height = 17
+        Caption = 'Report compiler warnings'
+        Checked = True
+        State = cbChecked
+        TabOrder = 1
+      end
+    end
     object tsDiagnostics: TTabSheet
       Caption = 'Diagnostics'
       ImageIndex = 2

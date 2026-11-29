@@ -650,6 +650,27 @@ IDE's own navigation finds the open module. Alt+Left/Alt+Right work across
 it: a history entry captured in such a tab stores the module name, and a tab
 closed by a configuration change is regenerated when the entry is replayed.
 
+### Hints/Warnings: the compiler's own, while typing (0.96.0)
+
+The Hints/Warnings tab of Tools > PasTree > Settings has two switches,
+**Report compiler hints** and **Report compiler warnings**, both on by
+default. On, the analysis reports the hints and warnings dcc would give for
+the code - a deprecated symbol, an implicit string cast, a method hiding a
+virtual one - in the editor, the hover, the Error Insight list and the status
+panel's totals, without a build. Which of them is the project's decision and
+not this dialog's: the project's Hints and Warnings options and the source's
+`{$HINTS}`, `{$WARNINGS}` and `{$WARN}` are honoured as the compiler honours
+them, a warning set to "error" is an error. The two switches only drop a whole
+kind, and a change restarts the project's server (they change what the
+analysis computes).
+
+The same two switches decide what the editor draws. Until 0.96.0 that was
+the Error Insight level the IDE had when PasTree took the underlines over
+("Errors" hid every warning and hint) - a level that reads None in the IDE's
+own options while PasTree draws, so nobody could see why a warning the
+analysis counted appeared nowhere. Hints off also hides the analyzer's own
+information rows (`PPIF` and its family).
+
 ### IDE Fixes: no `Explicit*` in form files (0.59.0)
 
 The form designer writes `ExplicitLeft/Top/Width/Height` for every aligned or

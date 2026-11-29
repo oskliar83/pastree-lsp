@@ -991,6 +991,56 @@ lines in the detail block). The RAD Studio client sends `lightLibraries: false` 
 Performance page's "Parsing mode" is Full instead of Fast (the default), and
 restarts the server for a change; VS Code has `pastree.lightLibraries`.
 
+### Hints and warnings (0.96.0)
+
+`hints` and `warnings` in the initializationOptions, default **true** for
+both: the analysis reports the hints (`H2xxx`) and warnings (`W1xxx`) dcc
+would report - PasTree's `ReportOptions`, its `docs/hints-and-warnings.md`
+has which messages exist so far. The server decides only WHETHER a kind is
+reported; which messages, and which as errors, is the project's, exactly as
+in a build: the `.dproj`'s `DCC_Hints`, `DCC_Warnings` and `DCC_<ID>`
+(`TPasDProj.WarnSwitches`, joined to the switches for the start state), then
+`{$HINTS}`, `{$WARNINGS}` and `{$WARN}` by position. `DCC_CodePage` goes to
+the analysis too - the string conversion warnings are decided by it. Both are
+part of the `pastree/projectChanged` signature, so a saved Project Options
+change restarts the analysis.
+
+The severities are the ones every diagnostic had: a warning is 2, a hint 3
+(with the analyzer's own `PP*` rows), and a warning the settings raise to an
+error arrives as `E1000` and is 1. `pastree/diagnosticCounts` counts them
+the same way. The `configured:` header line ends with `hints on, warnings
+on` and the project's warning switches.
+
+The range is the construct, not dcc's position. PasTree puts a row where dcc
+prints it, which is often the token AFTER what it is about - the `;` after a
+converted expression - and names the construct as the row's node. A hint or
+warning (an `E` code with a warning's number too: one raised to an error)
+whose position lies outside its node is drawn over the node's tokens on its
+first line (`WarnNodeSpan`); one standing on its node keeps the name's span
+every diagnostic gets. `W1079`, which dcc prints a line or two past the end
+of the file, is put on the last line. `W1000` carries
+`DiagnosticTag.Deprecated`, `H2164` / `H2219` / `H2077`
+`DiagnosticTag.Unnecessary`.
+
+A pass that faults inside the library leaves a `PPINT` row on the unit and
+the rest of that unit's rows missing. It is the one `PP*` row that is an
+error (1): it is published on the unit's first line - it has no position of
+its own, and the RAD Studio client drops a row without one - and
+`ReportInternalFailures` writes it to the log after every analysis, full or
+incremental, and tells the user once per failure (`window/showMessage`).
+Until 0.96.0 an access violation in a hint check on every incremental run
+showed as nothing but a warning that had gone away.
+
+As in dcc, a unit's routine-end messages (unused variables, the flow
+analysis) stop after its first error, and nothing is reported inside a
+library unit until it is opened (light mode makes it full then).
+
+The RAD Studio client sends `hints: false` / `warnings: false` from its
+Hints/Warnings settings page and restarts the server for a change. The same
+two switches decide what its editor shows (`PasTreeErrorMaxSeverity`) - no
+longer the Error Insight level the IDE had before PasTree took the underlines
+over, which nobody can see or change while PasTree draws. VS Code has `pastree.hints` and `pastree.warnings`.
+
 ### The workspace: every answer is the full analysis's (0.72.0)
 
 What a light analysis does not have is library BODIES - a reference, an

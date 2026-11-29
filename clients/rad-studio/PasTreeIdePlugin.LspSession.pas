@@ -1698,6 +1698,8 @@ type
     // fixed per server process like the thread count.
     FStartedNoLight: Boolean;
     FStartedUndeclared: Boolean;   // UndeclaredBehindMissingUnits, likewise
+    FStartedNoHints: Boolean;      // the Hints/Warnings page, likewise
+    FStartedNoWarnings: Boolean;
     // The Performance page's callback for pastree/benchmarkDone; nil when
     // no benchmark is waiting.
     FBenchmarkDone: TLspBenchmarkProc;
@@ -3090,6 +3092,8 @@ begin
     Result.NoLightLibraries := not LightLibrariesEnabled;
   // What the analysis reports, so fixed per server like the parsing mode.
   Result.UndeclaredBehindMissingUnits := UndeclaredBehindMissingUnitsEnabled;
+  Result.NoHints := not CompilerHintsEnabled;
+  Result.NoWarnings := not CompilerWarningsEnabled;
   // The files the analysis compiles, which routing asks first (see
   // TLspSessionPool.OwningProjectFile).
   Result.Closure := True;
@@ -3325,6 +3329,8 @@ begin
      (FStartedThreads = LOptions.AnalysisThreads) and
      (FStartedNoLight = LOptions.NoLightLibraries) and
      (FStartedUndeclared = LOptions.UndeclaredBehindMissingUnits) and
+     (FStartedNoHints = LOptions.NoHints) and
+     (FStartedNoWarnings = LOptions.NoWarnings) and
      (FCheckingStamp <> LStamp) then
     CheckSaved(LStamp);
   { NOT FROM INSIDE THIS CLIENT'S OWN DISPATCH, after a rename. Stopping the
@@ -3347,6 +3353,8 @@ begin
      (FStartedThreads <> LOptions.AnalysisThreads) or
      (FStartedNoLight <> LOptions.NoLightLibraries) or
      (FStartedUndeclared <> LOptions.UndeclaredBehindMissingUnits) or
+     (FStartedNoHints <> LOptions.NoHints) or
+     (FStartedNoWarnings <> LOptions.NoWarnings) or
      (FRestartWhy <> '') then
   begin
     // Saved under a new name (Rekey): the old server stopped and its log
@@ -3377,6 +3385,12 @@ begin
         LogRestart(LOptions.LogFile, Format('undeclared identifiers behind a'
           + ' missing unit %s - restarting the server for %s.',
           [cReported[LOptions.UndeclaredBehindMissingUnits],
+          ExtractFileName(LOptions.ProjectFile)]))
+      else if (FStartedNoHints <> LOptions.NoHints) or
+              (FStartedNoWarnings <> LOptions.NoWarnings) then
+        LogRestart(LOptions.LogFile, Format('compiler hints %s, warnings %s'
+          + ' - restarting the server for %s.',
+          [cReported[not LOptions.NoHints], cReported[not LOptions.NoWarnings],
           ExtractFileName(LOptions.ProjectFile)]))
       else
         LogRestart(LOptions.LogFile, Format('project configuration changed'
@@ -3418,6 +3432,8 @@ begin
     FStartedThreads := LOptions.AnalysisThreads;
     FStartedNoLight := LOptions.NoLightLibraries;
     FStartedUndeclared := LOptions.UndeclaredBehindMissingUnits;
+    FStartedNoHints := LOptions.NoHints;
+    FStartedNoWarnings := LOptions.NoWarnings;
     if not FClient.Start(LOptions) then
       Exit;
   end;
