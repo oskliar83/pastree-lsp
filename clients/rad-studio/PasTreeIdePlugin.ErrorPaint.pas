@@ -438,10 +438,12 @@ begin
   end;
 end;
 
-{ THE GUTTER MARK: a crimson disc with a white cross for an error, an orange
-  triangle with a white bar and dot for a warning, a small grey disc for a
-  hint - the severity readable from the shape as well as the colour, and
-  none of them the breakpoint's plain red dot.
+{ THE GUTTER MARK'S OWN SHAPES - the fallback since 0.96.1, when the IDE's
+  icons (DrawNativeGlyph, below) cannot be had: a crimson disc with a white
+  cross for an error, an orange triangle with a white bar and dot for a
+  warning, a small grey disc for a hint - the severity readable from the
+  shape as well as the colour, and none of them the breakpoint's plain red
+  dot.
 
   Rasterized like the underline (DrawErrorMark): coverage per sub-sample
   into a premultiplied DIB, AlphaBlend-ed onto the canvas, so the edges are
@@ -502,6 +504,158 @@ begin
   end;
 end;
 
+{ THE IDE's OWN ICONS FIRST (0.96.1): the ones its Structure View's Errors
+  folder and the status bar's counts show - a red disc with "!", a yellow
+  triangle, a blue "i" - so a line's mark in the gutter is the picture the
+  same problem has everywhere else. Our own shapes above were a different
+  set, and a hint was a grey dot nobody read as one (Alex, 2026-11-30).
+
+  WHERE THEY COME FROM, read off coreide 23.0 and 37.0 (Win64, llvm-objdump,
+  2026-11-30; clients/rad-studio/SPEC.md, "The gutter mark's icons"):
+  Errorinsite fills its six image indices (ErrorLightImageIndex ...) by
+  asking designide's BrandingAPI shared-icons service for a graphic per kind
+  at 12 px scaled, assigning it to a TBitmap and adding that to the Structure
+  View's image list. The list has no public getter, so we ask the service the
+  same way: its first method, (Kind, Width, Height) -> a graphic it keeps
+  (coreide does not free it, neither do we). The service is a global reached
+  by its export name - a unit variable in 23.0, a class variable of
+  TIDEThemeManager since - never through the BrandingAPI unit.
+
+  "LIGHT" IS THE ICON FOR A DARK THEME: coreide takes the Light index when
+  TIDEStyleUtilsService.DarkThemeActive. Here the gutter's own background
+  decides, which is the same question asked of what is actually on screen.
+
+  ANY FAILURE - no export, no service, not a graphic, an exception - is said
+  once to the detail log and leaves our own shapes, for good. }
+type
+  ISharedCommonIcons = interface
+    function GetIcon(AKind: Byte; AWidth, AHeight: Integer): TGraphic;
+  end;
+
+const
+  // The service's kinds, as coreide passes them.
+  cIconErrorLight = 0;
+  cIconErrorDark = 1;
+  cIconHintLight = 2;
+  cIconHintDark = 3;
+  cIconWarnLight = 4;
+  cIconWarnDark = 5;
+{$IFDEF WIN64}
+  cSharedIcons370 = '_ZN11Brandingapi16TIDEThemeManager17SharedCommonIconsE';
+  cSharedIcons290 = '_ZN11Brandingapi20IDESharedCommonIconsE';
+{$ELSE}
+  cSharedIcons370 = '@Brandingapi@TIDEThemeManager@SharedCommonIcons';
+  cSharedIcons290 = '@Brandingapi@IDESharedCommonIcons';
+{$ENDIF}
+
+var
+  // One bitmap per kind at the size last asked for; nil = not fetched.
+  GNativeIcons: array[cIconErrorLight..cIconWarnDark] of TBitmap;
+  GNativeIconsOff: Boolean = False;
+
+procedure NativeIconsFailed(const AWhy: string);
+begin
+  GNativeIconsOff := True;
+  LspLogDetail('error marks: the IDE''s own icons are not available ('
+    + AWhy + ') - the gutter draws its own shapes');
+end;
+
+procedure FreeNativeIcons;
+var
+  LKind: Integer;
+begin
+  for LKind := Low(GNativeIcons) to High(GNativeIcons) do
+    FreeAndNil(GNativeIcons[LKind]);
+end;
+
+function NativeIcon(AKind, ASize: Integer): TBitmap;
+var
+  LSlot: PPointer;
+  LIcons: ISharedCommonIcons;
+  LGraphic: TObject;
+begin
+  Result := GNativeIcons[AKind];
+  if (Result <> nil) and (Result.Width = ASize) then
+    Exit;
+  Result := nil;
+  if GNativeIconsOff then
+    Exit;
+  try
+    LSlot := DesignIdeExport(cSharedIcons370);
+    if LSlot = nil then
+      LSlot := DesignIdeExport(cSharedIcons290);
+    if LSlot = nil then
+    begin
+      NativeIconsFailed('designide exports no shared icons');
+      Exit;
+    end;
+    if LSlot^ = nil then
+      Exit;   // not created yet: the next paint asks again
+    LIcons := ISharedCommonIcons(LSlot^);
+    LGraphic := LIcons.GetIcon(AKind, ASize, ASize);
+    if not (LGraphic is TGraphic) then
+    begin
+      NativeIconsFailed('the service answered no graphic');
+      Exit;
+    end;
+    // Into a bitmap, as coreide does before it draws one - and kept, so a
+    // paint costs a blit, not a rendering.
+    FreeAndNil(GNativeIcons[AKind]);
+    Result := TBitmap.Create;
+    try
+      Result.Assign(TGraphic(LGraphic));
+    except
+      FreeAndNil(Result);
+      raise;
+    end;
+    if (Result.Width <= 0) or (Result.Height <= 0) then
+    begin
+      FreeAndNil(Result);
+      NativeIconsFailed('an empty graphic');
+      Exit;
+    end;
+    GNativeIcons[AKind] := Result;
+    LspLogDetail(Format('error marks: the IDE''s icon %d is a %s, %dx%d for'
+      + ' %d px', [AKind, LGraphic.ClassName, Result.Width, Result.Height,
+       ASize]));
+  except
+    on E: Exception do
+    begin
+      Result := nil;
+      NativeIconsFailed(E.ClassName + ': ' + E.Message);
+    end;
+  end;
+end;
+
+{ The IDE's icon for ASeverity, centred in the ASize square at ALeft, ATop.
+  False = not drawn, the caller draws its own. }
+function DrawNativeGlyph(ACanvas: TCanvas; ALeft, ATop, ASize,
+  ASeverity: Integer; ADarkBack: Boolean): Boolean;
+var
+  LKind: Integer;
+  LBmp: TBitmap;
+begin
+  case ASeverity of
+    1: LKind := cIconErrorDark;
+    2: LKind := cIconWarnDark;
+  else
+    LKind := cIconHintDark;
+  end;
+  // The pairs are (light, dark) except the error's, which is the other way.
+  if ADarkBack then
+    case LKind of
+      cIconErrorDark: LKind := cIconErrorLight;
+      cIconWarnDark: LKind := cIconWarnLight;
+    else
+      LKind := cIconHintLight;
+    end;
+  LBmp := NativeIcon(LKind, ASize);
+  Result := LBmp <> nil;
+  if Result then
+    ACanvas.Draw(ALeft + (ASize - LBmp.Width) div 2,
+      ATop + (ASize - LBmp.Height) div 2, LBmp);
+end;
+
 procedure DrawGutterGlyph(ACanvas: TCanvas; const ARect: TRect;
   ASeverity: Integer);
 var
@@ -532,6 +686,11 @@ begin
     Exit;
   LLeft := ARect.Left + (ARect.Width - LSize) div 2;
   LTop := ARect.Top + (ARect.Height - LSize) div 2;
+  // A dark gutter takes the icons made for a dark theme.
+  if DrawNativeGlyph(ACanvas, LLeft, LTop, LSize, ASeverity,
+       (LBack <> CLR_INVALID) and (GetRValue(LBack) * 299
+         + GetGValue(LBack) * 587 + GetBValue(LBack) * 114 < 128000)) then
+    Exit;
   LHalf := LSize / 2;
 
   FillChar(LInfo, SizeOf(LInfo), 0);
@@ -1105,6 +1264,7 @@ begin
   LspRemoveDiagnosticsChangedListener(GListener);
   GListener := 0;
   FinalizeDiagnosticLines;
+  FreeNativeIcons;
   if not Supports(BorlandIDEServices, INTACodeEditorServices, LServices) then
     LServices := nil;
   {$IF Declared(INTACodeEditorScrollbarAnnotation)}

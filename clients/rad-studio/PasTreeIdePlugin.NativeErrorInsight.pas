@@ -89,6 +89,13 @@ procedure NativeErrorInsightSettingChanged;
 function CoreIdeExport(const AName: string): Pointer;
 
 /// <summary>
+/// The same for the linked designide itself - a name its .dcp does not
+/// declare in a unit this package may use (BrandingAPI ships without source,
+/// and its declarations moved between 23.0 and 37.0).
+/// </summary>
+function DesignIdeExport(const AName: string): Pointer;
+
+/// <summary>
 /// The Structure View's Errors folder again for AFileName: the outline calls
 /// this right after it installs a context, because SetStructureContext drops
 /// the folder - a field added to a class, so a new outline, made the folder
@@ -190,6 +197,16 @@ begin
   if LCore = 0 then
     Exit(nil);
   Result := GetProcAddress(LCore, PChar(AName));
+end;
+
+function DesignIdeExport(const AName: string): Pointer;
+var
+  LDesign: HMODULE;
+begin
+  LDesign := FindHInstance(@BorlandIDEServices);
+  if LDesign = 0 then
+    Exit(nil);
+  Result := GetProcAddress(LDesign, PChar(AName));
 end;
 
 { Our hook in Sourcemodule.LSPGetErrors. True = answered (AErrors is ours,

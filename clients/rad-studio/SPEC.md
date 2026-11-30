@@ -596,6 +596,39 @@ and the painted underlines remain. Tested in the IDE (Alex, 2026-10-23,
 0.75.3): the marks, the Errors folder and the status-bar count show while
 PasTree is the provider.
 
+### The gutter mark's icons - read 2026-11-30
+
+The gutter mark (`PasTreeIdePlugin.ErrorPaint`) shows the icons the Structure
+View's Errors folder and the status bar's counts show, since 0.96.1. Before
+that it drew shapes of its own, and a hint was a grey dot.
+
+Read off coreide 23.0 and 37.0 (Win64, `llvm-objdump`), identical in both:
+
+- `Errorinsite` exports six integers - `ErrorLightImageIndex`,
+  `ErrorDarkImageIndex` and the same for `Warn` and `Hint` - indices into the
+  Structure View's image list, which has no public getter. They are useless to
+  us; how they are filled is not.
+- They are filled by asking designide's BrandingAPI shared-icons service
+  (`IIDESharedCommonIcons`) for a graphic: its first method is `(Kind, Width,
+  Height)`, the kind a byte - 0 error light, 1 error dark, 2 hint light,
+  3 hint dark, 4 warning light, 5 warning dark - and the size 12 px scaled.
+  The graphic is assigned to a `TBitmap` and that is added through
+  `IOTAStructureView.AddBitmap`. coreide does not free the graphic.
+- The service is a global of designide: the unit variable
+  `Brandingapi.IDESharedCommonIcons` in 23.0, the class variable
+  `Brandingapi.TIDEThemeManager.SharedCommonIcons` in 37.0. BrandingAPI ships
+  without source, so it is reached by export name (`DesignIdeExport`), both
+  names tried, never through the unit.
+- "Light" is the icon for a DARK theme: `UpdateErrorMarks` takes the Light
+  index when `TIDEStyleUtilsService.DarkThemeActive`. The gutter decides by
+  its own background's luminance instead.
+
+A bitmap per kind is kept at the size last asked for. Any failure - no
+export, no graphic, an exception - is logged once (`error marks: the IDE's
+own icons are not available`) and the old shapes are drawn from then on.
+Compiled for 23.0 and 37.0; the first run in the IDE logs `error marks: the
+IDE's icon N is a <class>, WxH`.
+
 ### PasTree's underlines beside the IDE's
 
 `PasTreeIdePlugin.ErrorPaint` draws them (capability inventory, Diagnostics).
@@ -879,7 +912,7 @@ version are delivered in that form.
 |---|---|---|---|
 | Squiggles, native | **Have** (0.75.3, on by default; switchable because it rides undocumented coreide entry points; public routes DEAD - spikes 2026-08-22 and 2026-10-20) | `PasTreeIdePlugin.NativeErrorInsight` | the public routes stay dead (the module answers `IOTAModuleErrors` natively; the manager is never asked for it). The private one DelphiLSP uses: the marker `IInternalSupportErrorInsight` on the manager, `Errorinsite.UpdateErrorMarks(..., True)` - marks, Structure View Errors folder, status bar count - and the `Sourcemodule.LSPGetErrors` hook, chained; see "How DelphiLSP feeds Error Insight" above |
 | Squiggles, painted | **Have** (2026-08-22) | `PasTreeIdePlugin.ErrorPaint`: `PaintText` after-event overlay, per token run | wavy underline over the run∩diagnostic column intersection, red/orange/gray by severity, in the shape the IDE's Error Insight "Editor rendering style" names (`ErrorInsight Marks`, `0..3` = Classic/Smooth Wave/Solid Line/Dots, read at most once a second - `IdeErrorMarkStyle`, since 0.52.5), each shape measured off the IDE's own and drawn anti-aliased through a premultiplied DIB + `AlphaBlend`, errors in the IDE's crimson; repaint via the session's diagnostics-changed listener. Since 0.52.4 a choice, off by default and forced on while PasTree is the Insight Provider (0.73.7): selecting it sets the Pascal option set's `ErrorInsightLevel` to `None` through `IOTAEnvironmentOptions.Values` (`WithPascalOptionSet`, 0.73.8) and remembers the old level (`ApplyErrorInsightChoice`) |
-| Gutter error glyph | **Have** (0.80.0, run in 11.3, 12 and 13; `PasTreeIdePlugin.ErrorPaint`: drawn into the line-number column at `pgsLineNumber`, 12 px at 96 DPI at the column's left edge; where the IDE drew the number is read off its pixels, since the rect also holds a right margin and the modified-lines bar; too close to the number, the glyph moves left into the empty gutter, and the number is wiped only when a breakpoint or bookmark is there, a disc/triangle/dot per severity, a folded line shows the worst it hides) | `PaintGutter` (`726`); `RequestGutterColumn` (`984`) tried first and dropped | a column of our own cost a glyph's width on every line, and requested at package load it was placed left of the line numbers whatever position it named |
+| Gutter error glyph | **Have** (0.80.0, run in 11.3, 12 and 13; `PasTreeIdePlugin.ErrorPaint`: drawn into the line-number column at `pgsLineNumber`, 12 px at 96 DPI at the column's left edge; where the IDE drew the number is read off its pixels, since the rect also holds a right margin and the modified-lines bar; too close to the number, the glyph moves left into the empty gutter, and the number is wiped only when a breakpoint or bookmark is there, the IDE's own error / warning / hint icon since 0.96.1 - see "The gutter mark's icons" - a folded line shows the worst it hides) | `PaintGutter` (`726`); `RequestGutterColumn` (`984`) tried first and dropped | a column of our own cost a glyph's width on every line, and requested at package load it was placed left of the line numbers whatever position it named |
 | Whole-file diagnostic minimap | **Have** (0.80.0, 12 and 13 only - 11.3 has no such interface; run in both; `TPasScrollbarMarks` in `PasTreeIdePlugin.ErrorPaint`, one entry per line in its severity colour, drawn by the IDE; a new answer is pushed to the bar through coreide's `TEditorScrollbarMarksManager.UpdateMarksBuffer`, since ToolsAPI has no refresh and the bar otherwise waits for a click or a save) | `INTACodeEditorScrollbarAnnotation` (`1005`) + `AddScrollbarAnnotationEntry` (`1094`) | marks every affected line on the scrollbar; 16px of lanes shared between providers |
 | A diagnostics list pane | Ready | custom messages, or `IOTAToDoManager` (`8330`) | see "Result surfaces" |
 | Honour project warning suppression | Server | - | the `DCC_<WARNING>` triples name which warnings are off or promoted to errors |

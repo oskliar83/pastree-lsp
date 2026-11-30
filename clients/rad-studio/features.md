@@ -388,9 +388,9 @@ queries natively and cannot be displaced. They follow the server's
 comes back clean, with no polling.
 
 The same problems are marked beside the code too: a mark per line in the
-gutter, just left of the line number (a red disc with a cross for an error, an orange
-triangle for a warning, a grey dot for a hint; a folded block shows the worst
-it hides), and a mark per line on the editor's scroll bar in the same colours,
+gutter, just left of the line number (the icons the Structure pane's Errors
+folder and the status bar show: error, warning, hint; a folded block shows the
+worst it hides), and a mark per line on the editor's scroll bar in the same colours,
 so a whole file's problems are visible at a glance (RAD Studio 12 and later;
 the IDE's own "Toggle Scroll bar annotations" hides them with the others).
 "Error marks in the gutter and on the scroll bar" on the Code Insight tab, on
