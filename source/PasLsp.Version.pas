@@ -577,7 +577,12 @@ const
   /// library faults in the hintuse pass on the first edit of a unit whose
   /// checks read another unit's text (a PPINT row instead of the unit's
   /// messages), or silently drops W1010, W1020, W1055, H2443 and others.
-  cMinPasTreeVersion = '0.226.7';
+  /// 0.231.0 (2026-11-30): a bare overloaded member name as a statement's
+  /// value (`if Dlg.Execute then`) binds the overload callable without
+  /// arguments - an older library binds the nearest declaration, and the
+  /// hover, Ctrl+Click and Find References silently name the overload the
+  /// line does not call; TPasNavigator.OverloadCount (a compile error).
+  cMinPasTreeVersion = '0.231.0';
 
 /// <summary>
 /// One line naming the product version, the PasTree it was built against, and

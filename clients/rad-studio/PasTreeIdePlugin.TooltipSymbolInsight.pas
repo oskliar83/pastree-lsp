@@ -715,6 +715,12 @@ begin
     // An enumerated type: how many values it declares (Alex, 2026-11-09).
     if (FInfo.TypeSize >= 0) and (FInfo.EnumCount >= 0) then
       LNote := LNote + Format(', Count: %d', [FInfo.EnumCount]);
+    // An overloaded routine: the card is the overload this line calls, and
+    // the line under it says how many more the name has (Alex, 2026-11-30).
+    if FInfo.Overloads = 1 then
+      LNote := '+ 1 overload'
+    else if FInfo.Overloads > 1 then
+      LNote := Format('+ %d overloads', [FInfo.Overloads]);
     if (FInfo.Note <> '') and ((FInfo.FilePath = '') or FInfo.Builtin
       or SameText(FInfo.Kind, 'conditional symbol')) then
     begin

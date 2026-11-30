@@ -15,6 +15,7 @@ uses
   DemoInherited in 'DemoInherited.pas',
   DemoInference in 'DemoInference.pas',
   DemoHoverInfer in 'DemoHoverInfer.pas',
+  DemoHoverOverload in 'DemoHoverOverload.pas',
   DemoHierarchy in 'DemoHierarchy.pas',
   DemoFindAll in 'DemoFindAll.pas',
   DemoDefines in 'DemoDefines.pas',

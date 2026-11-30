@@ -2687,6 +2687,36 @@ begin
     'hover on an inline var answered');
   Check(GOk and GResultJson.Contains('"code":"var LFromCall: THolder"'),
     'and reads var LFromCall: THolder - the inferred type');
+  // 5c-ter. An overloaded name: the card is the overload the line calls.
+  // The class overrides the one-parameter overload and inherits the
+  // parameterless one, and the bare name in an `if` showed the override
+  // (Alex, 2026-11-30). `overloads` counts the others, an override with what
+  // it overrides.
+  LUnitFile := TPath.Combine(GFixtureDir, 'DemoHoverOverload.pas');
+  FindPos(LUnitFile, 'if ADialog.Run then', 'Run', LLine, LChar);
+  Check(Ask('textDocument/hover', PositionParams(LUnitFile, LLine, LChar)),
+    'hover on a bare overloaded method in a condition answered');
+  Check(GOk and GResultJson.Contains(
+    '"code":"function THoBase.Run: Boolean"'),
+    'and it is the inherited parameterless overload, not the override');
+  Check(GOk and GResultJson.Contains('"overloads":2,'),
+    'with the two other overloads counted');
+  Check(GOk and GResultJson.Contains('_+ 2 overloads_'),
+    'and the markdown card says so');
+  FindPos(LUnitFile, 'while ADialog.Run(7)', 'Run', LLine, LChar);
+  Check(Ask('textDocument/hover', PositionParams(LUnitFile, LLine, LChar)),
+    'hover on the same name called with an argument answered');
+  Check(GOk and GResultJson.Contains(
+    '"code":"function THoDialog.Run(AParent: Integer): Boolean"'),
+    'and it is the override that takes the argument');
+  Check(GOk and GResultJson.Contains('"overloads":2,'),
+    'an override counts once with what it overrides');
+  FindPos(LUnitFile, 'ADialog.Single;', 'Single', LLine, LChar);
+  Check(Ask('textDocument/hover', PositionParams(LUnitFile, LLine, LChar)),
+    'hover on a method that is not overloaded answered');
+  Check(GOk and GResultJson.Contains('"overloads":0,') and
+    not GResultJson.Contains('overloads_'),
+    'and it has no overload line');
   TestHoverInferred;
 end;
 

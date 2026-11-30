@@ -740,6 +740,9 @@ type
     InstanceSizeMin: Boolean;
     // The values an enumerated type declares, -1 for anything else.
     EnumCount: Integer;
+    // The OTHER overloads a routine's name has, shown `+ 2 overloads`; 0 for
+    // a name that is not overloaded and for anything else.
+    Overloads: Integer;
     // A routine's parameters, listed under "Parameters"; Doc then carries no
     // parameter section of its own.
     Params: TArray<TLspHoverParam>;
@@ -5016,6 +5019,7 @@ begin
   AInfo.TypeSizeMin := LCard.GetValue<Boolean>('sizeOfMin', False);
   AInfo.InstanceSizeMin := LCard.GetValue<Boolean>('instanceSizeMin', False);
   AInfo.EnumCount := LCard.GetValue<Integer>('enumCount', -1);
+  AInfo.Overloads := LCard.GetValue<Integer>('overloads', 0);
   if LCard.TryGetValue<TJSONArray>('params', LParams) then
     for LParamVal in LParams do
       if LParamVal is TJSONObject then

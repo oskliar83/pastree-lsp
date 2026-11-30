@@ -10297,7 +10297,7 @@ var
   LIfStart, LIfLen, LIfMid, LIfSym, LBuiltinMid, LBuiltinSym: Integer;
   LSizeOf, LInstSize: Int64;
   LSizeMin, LInstMin: Boolean;
-  LEnumCount: Integer;
+  LEnumCount, LOverloads: Integer;
   LSizeLine: string;
   LParams: TArray<TLspRoutineParam>;
   LParamDocs: TArray<TXmlDocEntry>;
@@ -10306,6 +10306,7 @@ begin
   LSizeOf := -1;
   LInstSize := -1;
   LEnumCount := -1;
+  LOverloads := 0;
   LSizeMin := False;
   LInstMin := False;
   LBuiltinCode := '';
@@ -10480,6 +10481,11 @@ begin
     // (Alex, 2026-11-09).
     if FProject.Model(LTMid).Symbols[LSymIdx].Kind = skType then
       LEnumCount := EnumValueCount(FProject, LTMid, LSymIdx);
+    // An overloaded routine: how many MORE overloads its name has - the card
+    // shows the one this line binds, and the count says it is one of several
+    // (Alex, 2026-11-30).
+    if FProject.Model(LTMid).Symbols[LSymIdx].Kind = skRoutine then
+      LOverloads := Max(0, FNav.OverloadCount(LTMid, LSymIdx) - 1);
     if FNav.DeclHit(LTMid, LSymIdx, LHit) then
     begin
       LCode := Trim(LHit.Snippet);
@@ -10570,6 +10576,10 @@ begin
       LSizeLine := LSizeLine + ', Count: ' + IntToStr(LEnumCount);
     LMd := LMd + '_' + LSizeLine + '_'#10#10;
   end;
+  if LOverloads = 1 then
+    LMd := LMd + '_+ 1 overload_'#10#10
+  else if LOverloads > 1 then
+    LMd := LMd + Format('_+ %d overloads_'#10#10, [LOverloads]);
   if LDoc <> '' then
     LMd := LMd + LDoc + #10#10;
   LMd := LMd + '_' + LNote + '_';
@@ -10665,15 +10675,17 @@ begin
   // class's InstanceSize; -1 for anything else and where the layout walk
   // refuses (HoverSizes). `sizeOfMin` / `instanceSizeMin`: the number is a
   // generic declaration's minimum. `enumCount`: the values an enumerated
-  // type declares, -1 for anything else.
+  // type declares, -1 for anything else. `overloads`: the other overloads a
+  // routine's name has (TPasNavigator.OverloadCount less the one shown), 0
+  // for a name that is not overloaded and for anything else.
   LHoverJson := Format('{"code":%s,"typeSpans":%s,"headLen":%d,"doc":%s,' +
     '"kind":%s,"note":%s,"builtin":%s,"sizeOf":%d,"sizeOfMin":%s,' +
-    '"instanceSize":%d,"instanceSizeMin":%s,"enumCount":%d,' +
+    '"instanceSize":%d,"instanceSizeMin":%s,"enumCount":%d,"overloads":%d,' +
     '"file":%s,"line":%d,"col":%d,"params":[%s]}',
     [JsonQuote(LHoverCode), LTypeSpans, LHeadLen, JsonQuote(LHoverDoc),
      JsonQuote(LKind), JsonQuote(LHoverNote), BoolToStr(LIsBuiltin, True).ToLower,
      LSizeOf, BoolToStr(LSizeMin, True).ToLower,
-     LInstSize, BoolToStr(LInstMin, True).ToLower, LEnumCount,
+     LInstSize, BoolToStr(LInstMin, True).ToLower, LEnumCount, LOverloads,
      JsonQuote(LDeclFile), LDeclLine, LDeclCol, LParamsJson]);
   { `pastreeHtml` is OURS, alongside the standard contents: the same card as a
     Help Insight page, in the shape the IDE's own HelpInsight.xsl emits (see
