@@ -263,7 +263,10 @@ a setter that assigns it, as the native command writes it. New bodies go next
 to the type's existing ones - alphabetically, or in declaration order (Settings,
 Editing tab) - and a type's first body gets the native `{ TFoo }` comment above
 it. The edits are applied as one undoable step and the caret lands on the body
-line of the topmost routine generated; ordinary outcomes such as "nothing to
+line of the topmost routine generated. A body counts as there when the compiler
+would take it as the routine's - whatever its letter case, a unit-qualified or
+aliased type, or its parameter list left out - and new members never land below
+a property, where the compiler refuses them. Ordinary outcomes such as "nothing to
 implement" go to the log rather than to the Build tab, which is read for
 compiler errors.
 
@@ -275,7 +278,10 @@ implementation stay in step. It is one gesture and one switch with class
 completion on purpose - the two are the same thought from either end, one
 writing a missing body and the other keeping an existing pair aligned. The edit
 is a single undoable replacement, and the server decides what "mirrored" means,
-including when to refuse.
+including when to refuse. A pair the compiler would accept as it is - spelled in
+another letter case, with a unit-qualified or aliased type, or a body that
+leaves its parameter list out - is left alone, and a declaration keeps its
+default values when its body is the side edited.
 
 ### Annotate Arguments...
 

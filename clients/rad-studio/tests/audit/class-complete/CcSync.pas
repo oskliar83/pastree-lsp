@@ -84,7 +84,7 @@ procedure TSync.Over(const S: string);
 begin
 end;
 
-procedure TSync.Omitted;
+{@iOmitted}procedure TSync.Omitted;
 begin
   {@bOmitted}
 end;

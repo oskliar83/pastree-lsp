@@ -1334,9 +1334,13 @@ minimap and `IOTAEditLineTracker` - built in 0.80.0.
    pair is found BY it - a rename has no counterpart to find, and that is
    Rename's job), the directives past the header's `;` (`virtual`,
    `overload`, a calling convention - they belong to the side that declares
-   them), and a default value into an implementation (E2226, again). An
-   overload set whose signatures differ is REFUSED rather than paired by
-   guesswork. The answer is a REPLACEMENT - the first edit in this package
+   them), and a default value into an implementation (E2226, again) - while
+   a declaration rewritten from its body keeps the defaults it had. "In
+   step" is what dcc accepts, not equal text: letter case, comments, unit
+   qualifiers and the unit's simple aliases do not count, and a body that
+   leaves its parameter list out is in step with its declaration and keeps
+   leaving it out. An overload set whose signatures differ is REFUSED rather
+   than paired by guesswork; one whose every member is in step says so. The answer is a REPLACEMENT - the first edit in this package
    with a real range end - applied CopyTo/DeleteTo/Insert through one
    undoable writer. `LspClientSmoke` section 5h pins all of it over
    `DemoSyncPrototypes.pas`, whose pairs deliberately disagree.
