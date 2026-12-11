@@ -162,6 +162,13 @@ function AnnotateArgsAt(ACompletion: TPasCompletion; AModel: TPasSemaModel;
   APasLine, APasCol: Integer;
   const AOptions: TLspAnnotateOptions): TLspAnnotateAnswer;
 
+{ Whether the first argument of the call node ACall of AModel is a FILE -
+  what decides the leading `[var F: Text;]` group of Write, Writeln, Read
+  and Readln (see BuiltinParamsFor). Signature help asks it too, to point
+  activeParameter at the right entry. False when it cannot be proven. }
+function CallFirstArgIsFile(AModel: TPasSemaModel; AProject: TPasSemaProject;
+  ACall: Integer): Boolean;
+
 { The options a client that asks for nothing gets: the caret decides the
   scope, by-reference parameters are marked, the layout is left alone. }
 function DefaultAnnotateOptions: TLspAnnotateOptions;
@@ -170,6 +177,7 @@ implementation
 
 uses
   System.SysUtils,
+  System.StrUtils,
   PasTree.Types,
   PasTree.Preprocessor;
 
@@ -434,6 +442,11 @@ end;
     play: every required parameter is, and optional ones are taken in order
     until the argument count is met - so `Inc(X)` names X alone, `Inc(X, 2)`
     names both, and `Read(S)` skips the file.
+  - A LEADING optional group (the file of Write, Writeln, Read, Readln) is
+    not decided by the count: `Writeln(I, S, D)` has arguments to spare and
+    writes no file. It is in play exactly when the first argument is a file
+    (AFirstIsFile, the caller's ArgIsFile) - before 2026-12-11 the count
+    took it, and the first VALUE was annotated `{F:} {var}`.
   - `Args` and `...` are a VARIADIC tail (Write, Concat, Format-likes): the
     arguments it absorbs get no name - they are all "the arguments" - and a
     call that reaches only the tail answers False, "nothing to name".
@@ -442,11 +455,11 @@ end;
 
   Entries beyond the aligned list are '' names, which the caller skips. *)
 function BuiltinParamsFor(const AParamsText: string; AArgCount: Integer;
-  out AParams: TArray<TParamInfo>): Boolean;
+  AFirstIsFile: Boolean; out AParams: TArray<TParamInfo>): Boolean;
 var
   LText, LSeg, LWord: string;
   LSegments, LNames: TArray<string>;
-  LDepth, LIdx, LNameIdx, LRequired, LExtra, LColon: Integer;
+  LDepth, LIdx, LNameIdx, LRequired, LExtra, LColon, LLeadEnd: Integer;
   LOptional, LVariadic: TArray<Boolean>;
   LOpt, LAnyNamed: Boolean;
   LInfo: TParamInfo;
@@ -499,6 +512,15 @@ begin
     LOptional := LOptional + [LOpt];
   end;
 
+  // The leading optional group: the optional segments before the first
+  // one that is not - when there is one (`Eof([var F: Text])` is all
+  // optional, and its one group is decided by the count as a trailing one).
+  LLeadEnd := 0;
+  while (LLeadEnd <= High(LSegments)) and LOptional[LLeadEnd] do
+    Inc(LLeadEnd);
+  if LLeadEnd > High(LSegments) then
+    LLeadEnd := 0;
+
   // Each segment: [var|const|out] Name{, Name} [: anything].
   LAll := nil;
   LVariadic := nil;
@@ -522,6 +544,14 @@ begin
       if LInfo.Name = '' then
         Continue;
       LInfo.HasDefault := LOptional[LIdx];
+      // A leading group is no option once decided: in play as a required
+      // parameter, or out of it altogether.
+      if LIdx < LLeadEnd then
+      begin
+        if not AFirstIsFile then
+          Continue;
+        LInfo.HasDefault := False;
+      end;
       LAll := LAll + [LInfo];
       LVariadic := LVariadic + [(LInfo.Name = '...') or
         SameText(LInfo.Name, 'Args')];
@@ -559,6 +589,70 @@ begin
     LAnyNamed := True;
   end;
   Result := LAnyNamed;
+end;
+
+{ Whether the argument at ANode is a FILE - a variable or parameter whose
+  declared type is `Text`, `TextFile`, `File` or `file of ...`, or one of
+  System's `Input`, `Output`, `ErrOutput`: what decides the leading file
+  group of Write/Read (BuiltinParamsFor). Only what can be proven: any other
+  expression is no file, which is what dcc reads it as - a value. A name of
+  another unit is asked of the project analysis (tcFile). }
+function ArgIsFile(AModel: TPasSemaModel; AProject: TPasSemaProject;
+  ANode: Integer): Boolean;
+var
+  LSym, LType: Integer;
+  LExt: TPasExtRef;
+  LText: string;
+begin
+  Result := False;
+  if (AModel = nil) or (ANode < 0) or (ANode > High(AModel.Tree.Nodes)) or
+     (AModel.Tree.Nodes[ANode].Kind <> nkIdent) then
+    Exit;
+  LSym := NIL_SYM;
+  if ANode <= High(AModel.RefMap) then
+    LSym := AModel.RefMap[ANode];
+  if (LSym <> NIL_SYM) and (LSym >= 0) and (LSym <= High(AModel.Symbols)) then
+  begin
+    if MatchText(AModel.Symbols[LSym].Name, ['Input', 'Output', 'ErrOutput'])
+      and (sfBuiltin in AModel.Symbols[LSym].Flags) then
+      Exit(True);
+    if not (AModel.Symbols[LSym].Kind in [skVar, skParam, skField]) then
+      Exit;
+    LType := AModel.Symbols[LSym].TypeNode;
+    if (LType = NIL_NODE) or (LType > High(AModel.Tree.Nodes)) then
+      Exit;
+    LText := LowerCase(Trim(AModel.Tree.NodeSpanText(LType)));
+    Result := MatchText(LText, ['text', 'textfile', 'file', 'system.text',
+      'system.textfile']) or LText.StartsWith('file ');
+  end
+  else if (AProject <> nil) and AModel.ExtRefMap.TryGetValue(ANode, LExt) then
+  begin
+    if (LExt.UnitId < 0) or (LExt.UnitId >= AProject.ModelCount) or
+       (AProject.Model(LExt.UnitId) = nil) or (LExt.Sym < 0) or
+       (LExt.Sym > High(AProject.Model(LExt.UnitId).Symbols)) then
+      Exit;
+    if MatchText(AProject.Model(LExt.UnitId).Symbols[LExt.Sym].Name,
+         ['Input', 'Output', 'ErrOutput']) then
+      Exit(True);
+    Result := AProject.XCatOf(AProject.SymDeclTypeX(LExt.UnitId, LExt.Sym)) =
+      tcFile;
+  end;
+end;
+
+function ArgStarts(AModel: TPasSemaModel; ACall: Integer;
+  out ANodes: TArray<Integer>; out ACompare: TArray<Boolean>): Boolean;
+  forward;
+
+function CallFirstArgIsFile(AModel: TPasSemaModel; AProject: TPasSemaProject;
+  ACall: Integer): Boolean;
+var
+  LNodes: TArray<Integer>;
+  LCompare: TArray<Boolean>;
+begin
+  Result := (AModel <> nil) and (ACall >= 0) and
+    (ACall <= High(AModel.Tree.Nodes)) and
+    ArgStarts(AModel, ACall, LNodes, LCompare) and (Length(LNodes) > 0) and
+    ArgIsFile(AModel, AProject, LNodes[0]);
 end;
 
 function RequiredCount(const AParams: TArray<TParamInfo>): Integer;
@@ -1156,7 +1250,7 @@ begin
     // names come from there, aligned to THIS call's argument count (see
     // BuiltinParamsFor for the optional groups and the variadic tail).
     if not BuiltinParamsFor(LInfo.Targets[LChosen].ParamsText, LArgCount,
-      LParams) then
+      ArgIsFile(AModel, AProject, LArgNodes[0]), LParams) then
     begin
       Result.Provider := cProvider + ': ' + LInfo.Targets[LChosen].Name
         + ' takes a variable argument list - nothing to name';

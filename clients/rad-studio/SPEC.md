@@ -851,7 +851,10 @@ constructor and attached with `AddModuleHandler` as DelphiLSP does - so no
 code of this package stays in a module after it unloads, and DelphiLSP finds
 and fills the same object when it is the provider again. Ranges need the
 declaration's END, which the outline rows did not carry: the server adds the
-node's extent as the rows' 14th element.
+node's extent as the rows' 14th element - from the declaration's first token
+(the `class` of a `class procedure`, which the routine node itself starts
+after) to its last; a program's main block runs to its closing `end`, which
+the parser leaves outside the block node (`OutlineNodeExtent`).
 
 The seam, as declared in `PasTreeIdePlugin.NavToolbar` (same in 290 and 370,
 Win32 and Win64):

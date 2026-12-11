@@ -25,6 +25,6 @@
     {"id":"odd.sections-of-a-class","method":"textDocument/documentSymbol","file":"Struct.Odd.pas","view":"symbols","order":["\nTSections | 5 |","\n  TPrivKind | 10 |  | ${line:TPrivKind}","\n  CPriv | 14 |  | ${line:CPriv}","\n  FKind | 8 |  | ${line:FKindVar}","\n  FShared | 8 |  | ${line:FShared}","\n  FAfter | 8 |  | ${line:FAfter}","\n  FTls | 8 |  | ${line:FTls}","\n  Value | 7 |  | ${line:PropValue}","\n  Cells | 7 |  | ${line:PropCells}"]},
     {"id":"odd.object-and-variant-tag","method":"textDocument/documentSymbol","file":"Struct.Odd.pas","view":"symbols","order":["\nTOldObject | ","\n  V | 8 |  | ${line:OldV}","\n  Step | 6 |  | ${line:OldStep}","\nTTaggedVariant | 23 |","\n  Tag | 8 |  | ${line:VarTag}","\n  I | 8 |","\n  R | 8 |"]},
     {"id":"odd.nested-generic","method":"textDocument/documentSymbol","file":"Struct.Odd.pas","view":"symbols","order":["\nTOuter | 5 |","\n  TInner | 5 |  | ${line:TInnerGen}","\n    Mix | 6 |  | ${line:MixDecl}"]},
-    {"id":"include-file.own-symbols","method":"textDocument/documentSymbol","file":"StructInc.inc","view":"symbols","has":["IncRoutine | 12 |  | ${line:IncRoutine}"],"xfail":"null: the routine an include file declares is in no documentSymbol answer - not the include file's own, and (documented) not the including unit's"}
+    {"id":"include-file.own-symbols","method":"textDocument/documentSymbol","file":"StructInc.inc","view":"symbols","has":["IncRoutine | 12 |  | ${line:IncRoutine}"]}
   ]
 }

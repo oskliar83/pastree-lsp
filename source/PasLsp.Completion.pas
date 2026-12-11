@@ -74,6 +74,10 @@ type
       point of display, so this record stays free of presentation. '' for
       keywords, unit names, builtins and undocumented declarations. }
     Doc: string;
+    { The declaration carries the `deprecated` hint directive - dcc's W1000
+      at every use. The item goes out with CompletionItemTag.Deprecated
+      (`tags: [1]`), which a client draws struck through. }
+    Deprecated: Boolean;
   end;
 
   TLspSignatureItem = record
@@ -284,6 +288,7 @@ implementation
 uses
   System.SysUtils,
   System.Math,
+  System.StrUtils,
   System.Generics.Collections,
   System.Generics.Defaults,
   PasTree.Parser,
@@ -336,41 +341,110 @@ end;
   before a separator, so `(a,`#13#10`    b)` reads `(a, b)` - while the blanks
   within a line, a string literal's included, stay as written. The hint
   showed the break and the next line's indentation as a gap in the middle of
-  an enum's values (Alex, 2026-10-08). }
+  an enum's values (Alex, 2026-10-08).
+  The COMMENTS go first (WithoutComments): joined, a `//` line - an enum
+  value's own `///` doc above all - commented out everything after it, and
+  the one-line card of a documented enumeration read `(/// <summary>...`
+  (2026-12-11 audit). }
+function WithoutComments(const AText: string): string;
+var
+  LIdx, LEnd: Integer;
+  LSb: TStringBuilder;
+begin
+  LSb := TStringBuilder.Create(Length(AText));
+  try
+    LIdx := 1;
+    while LIdx <= Length(AText) do
+    begin
+      case AText[LIdx] of
+        '''':
+          begin
+            // A string literal, copied whole ('' inside it is two quotes).
+            LEnd := LIdx + 1;
+            while (LEnd <= Length(AText)) and (AText[LEnd] <> '''') and
+                  not CharInSet(AText[LEnd], [#10, #13]) do
+              Inc(LEnd);
+            LSb.Append(Copy(AText, LIdx, LEnd - LIdx + 1));
+            LIdx := LEnd + 1;
+            Continue;
+          end;
+        '/':
+          if (LIdx < Length(AText)) and (AText[LIdx + 1] = '/') then
+          begin
+            while (LIdx <= Length(AText)) and
+                  not CharInSet(AText[LIdx], [#10, #13]) do
+              Inc(LIdx);
+            Continue;
+          end;
+        '{':
+          // A compiler directive is code, not a comment.
+          if (LIdx >= Length(AText)) or (AText[LIdx + 1] <> '$') then
+          begin
+            LEnd := LIdx + 1;
+            while (LEnd <= Length(AText)) and (AText[LEnd] <> '}') do
+              Inc(LEnd);
+            LSb.Append(' ');
+            LIdx := LEnd + 1;
+            Continue;
+          end;
+        '(':
+          if (LIdx < Length(AText)) and (AText[LIdx + 1] = '*') and
+             ((LIdx + 1 >= Length(AText)) or (AText[LIdx + 2] <> '$')) then
+          begin
+            LEnd := LIdx + 2;
+            while (LEnd < Length(AText)) and
+                  not ((AText[LEnd] = '*') and (AText[LEnd + 1] = ')')) do
+              Inc(LEnd);
+            LSb.Append(' ');
+            LIdx := LEnd + 2;
+            Continue;
+          end;
+      end;
+      LSb.Append(AText[LIdx]);
+      Inc(LIdx);
+    end;
+    Result := LSb.ToString;
+  finally
+    LSb.Free;
+  end;
+end;
+
 function JoinLines(const AText: string): string;
 var
   LIdx, LEnd: Integer;
   LBreak: Boolean;
   LPrev, LNext: Char;
   LSb: TStringBuilder;
+  LText: string;
 begin
   if (Pos(#10, AText) = 0) and (Pos(#13, AText) = 0) then
     Exit(AText);
-  LSb := TStringBuilder.Create(Length(AText));
+  LText := WithoutComments(AText);
+  LSb := TStringBuilder.Create(Length(LText));
   try
     LIdx := 1;
-    while LIdx <= Length(AText) do
+    while LIdx <= Length(LText) do
     begin
-      if not CharInSet(AText[LIdx], [' ', #9, #10, #13]) then
+      if not CharInSet(LText[LIdx], [' ', #9, #10, #13]) then
       begin
-        LSb.Append(AText[LIdx]);
+        LSb.Append(LText[LIdx]);
         Inc(LIdx);
         Continue;
       end;
       LEnd := LIdx;
       LBreak := False;
-      while (LEnd <= Length(AText)) and
-            CharInSet(AText[LEnd], [' ', #9, #10, #13]) do
+      while (LEnd <= Length(LText)) and
+            CharInSet(LText[LEnd], [' ', #9, #10, #13]) do
       begin
-        LBreak := LBreak or CharInSet(AText[LEnd], [#10, #13]);
+        LBreak := LBreak or CharInSet(LText[LEnd], [#10, #13]);
         Inc(LEnd);
       end;
       if not LBreak then
-        LSb.Append(Copy(AText, LIdx, LEnd - LIdx))
-      else if (LSb.Length > 0) and (LEnd <= Length(AText)) then
+        LSb.Append(Copy(LText, LIdx, LEnd - LIdx))
+      else if (LSb.Length > 0) and (LEnd <= Length(LText)) then
       begin
         LPrev := LSb.Chars[LSb.Length - 1];
-        LNext := AText[LEnd];
+        LNext := LText[LEnd];
         if not CharInSet(LPrev, ['(', '[']) and
            not CharInSet(LNext, [')', ']', ',', ';']) then
           LSb.Append(' ');
@@ -777,6 +851,59 @@ end;
   splits groups, ',' splits names within one, the group's modifier and type
   apply to each name. Depth-tracked over ()/[]/<> so a default value or a
   generic type argument cannot break the split. }
+{ An intrinsic's parameter text without its OPTIONAL-GROUP brackets - the
+  documentation's notation, which only the engine's curated table writes:
+  a '[' that opens a group (after '(' or ';', or before ';') and its ']'.
+  `(const S[; Index, Count: Integer])` -> `(const S; Index, Count:
+  Integer)`, `([var F: Text;] Args)` -> `(var F: Text; Args)`. Every other
+  bracket stays: Str's `X[: Width[: Decimals]]` is a formatting suffix of
+  one parameter, and an index type is a type. Before 2026-12-11 the groups
+  went through SplitParamLabels as they were, and Copy's parameters came out
+  as `const S[; Index` and `const Count: Integer]`. }
+function WithoutOptionalGroups(const AParamsText: string): string;
+var
+  LIdx, LPrev, LNext: Integer;
+  LStack: TArray<Boolean>;   // per open '[': True = an optional group's
+  LOpt: Boolean;
+begin
+  Result := '';
+  LStack := nil;
+  for LIdx := 1 to Length(AParamsText) do
+    case AParamsText[LIdx] of
+      '[':
+        begin
+          LPrev := LIdx - 1;
+          while (LPrev >= 1) and (AParamsText[LPrev] = ' ') do
+            Dec(LPrev);
+          LNext := LIdx + 1;
+          while (LNext <= Length(AParamsText)) and
+                (AParamsText[LNext] = ' ') do
+            Inc(LNext);
+          LOpt := ((LPrev >= 1) and CharInSet(AParamsText[LPrev], ['(', ';']))
+            or ((LNext <= Length(AParamsText)) and (AParamsText[LNext] = ';'));
+          LStack := LStack + [LOpt];
+          if not LOpt then
+            Result := Result + '[';
+        end;
+      ']':
+        if Length(LStack) > 0 then
+        begin
+          LOpt := LStack[High(LStack)];
+          SetLength(LStack, Length(LStack) - 1);
+          if not LOpt then
+            Result := Result + ']';
+        end
+        else
+          Result := Result + ']';
+    else
+      Result := Result + AParamsText[LIdx];
+    end;
+  // `[var F: Text;]` leaves `var F: Text;` before the next group's own ';'.
+  Result := StringReplace(Result, ';;', ';', [rfReplaceAll]);
+  Result := StringReplace(Result, '; ;', ';', [rfReplaceAll]);
+  Result := StringReplace(Result, ';)', ')', [rfReplaceAll]);
+end;
+
 function SplitParamLabels(const AParamsText: string): TArray<string>;
 var
   LInner, LGroup, LNames, LTail, LModifier, LName: string;
@@ -949,8 +1076,10 @@ begin
   if AModel.Symbols[ASym].Kind = skRoutine then
     LDecl := DeclOfKinds(AModel, ASym, [nkRoutine])
   else
+    // nkExceptOn: `on E: EFoo do` declares E with the handler's class
+    // (the row of E was bare - 2026-12-11 audit).
     LDecl := DeclOfKinds(AModel, ASym, [nkVarDecl, nkParam, nkPropertyDecl,
-      nkInlineVar, nkConstDecl, nkInlineConst]);
+      nkInlineVar, nkConstDecl, nkInlineConst, nkExceptOn]);
   if LDecl = NIL_NODE then
     Exit;
   LDecl := DeclTypeExprNode(AModel, LDecl);
@@ -1092,7 +1221,18 @@ begin
       end;
     end;
     if XValid(LX) then
-      Result := Result + ': ' + AProject.XTypeText(LX);
+    begin
+      LText := AProject.XTypeText(LX);
+      // A type with no name - an anonymous `record ... end` field of
+      // another unit - has no text of its own; the declaration's does, as
+      // for a field of the edited unit (`Tag: record ... end` read ": "
+      // - 2026-12-11 audit).
+      if (LText = '') and (AProject.Model(AItem.Mid) <> nil)
+        and not AProject.Model(AItem.Mid).Demoted then
+        LText := DeclaredTypeText(AProject.Model(AItem.Mid), AItem.Sym);
+      if LText <> '' then
+        Result := Result + ': ' + LText;
+    end;
   end
   // OVERLAY-declared symbols - the edited file's own locals, params
   // and members, i.e. the rows the user looks at most - have no
@@ -1175,6 +1315,25 @@ begin
               // not shown (WithOtherRadix).
               LIsEnum := LFolded and IsEnumTypeX(AProject,
                 AProject.DeclTypeX(AItem.Mid, AItem.Sym));
+              // A Boolean or a real folds to an ordinal too, which is no
+              // value of either (2026-12-11 audit: `CInt > 5 (1, $01)`,
+              // `CReal * 2 (3, $03)` where dcc's value is TRUE and 3.0).
+              // A Boolean is shown as one, from the folded ordinal's low
+              // bit - PasTree's evaluator folds a Boolean `not` bitwise
+              // (`not True` is -2), and the low bit is the value either way;
+              // a real is shown as written.
+              if LFolded and (LText <> '') then
+                case AProject.XCatOf(AProject.DeclTypeX(AItem.Mid,
+                  AItem.Sym)) of
+                  tcBoolean:
+                    begin
+                      LFolded := False;
+                      LText := LText + ' (' +
+                        IfThen(Odd(LFoldedValue), 'True', 'False') + ')';
+                    end;
+                  tcFloat:
+                    LFolded := False;
+                end;
               if LText <> '' then
                 Result := Result + ' = '
                   + WithOtherRadix(LText, LFolded, LFoldedValue, LIsEnum);
@@ -1184,7 +1343,7 @@ begin
           if Result = '' then
           begin
             LDecl := DeclOfKinds(LItemModel, AItem.Sym,
-              [nkVarDecl, nkParam, nkPropertyDecl, nkInlineVar]);
+              [nkVarDecl, nkParam, nkPropertyDecl, nkInlineVar, nkExceptOn]);
             if LDecl <> NIL_NODE then
             begin
               LDecl := DeclTypeExprNode(LItemModel, LDecl);
@@ -1351,6 +1510,12 @@ begin
          (ASig[LIdx] = '(') and not PasBuiltinSignature(
          LowerCase(Copy(LWord, LastDelimiter('.', LWord) + 1, MaxInt)),
          LBuiltin));
+      // A reserved word in a type position opens a definition and names no
+      // type: `array` of `A: array of Byte`, `object` of `procedure of
+      // object`, `const` of `array of const` were painted as type names
+      // (2026-12-11 audit).
+      if LTypePos and (IsTypeHeadWord(LWord) or SameText(LWord, 'const')) then
+        LTypePos := False;
       // Segment by segment: in a type position the last one is the type, and
       // a segment spelled a known type is one wherever it stands.
       LLastSeg := LFrom;
@@ -1850,6 +2015,11 @@ begin
       if (LWord = 'const') or (LWord = 'var') or (LWord = 'out') then
         LParam.Name := Trim(Copy(LParam.Name, LIdx + 1, MaxInt));
     end;
+    // A parameter's attribute is not its name: `const [ref] Obj` of
+    // FreeAndNil is `Obj` (2026-12-11 audit: the name was `[ref] Obj`).
+    while LParam.Name.StartsWith('[') and (Pos(']', LParam.Name) > 0) do
+      LParam.Name := Trim(Copy(LParam.Name, Pos(']', LParam.Name) + 1,
+        MaxInt));
     if LParam.Name <> '' then
       Result := Result + [LParam];
   end;
@@ -2009,7 +2179,12 @@ begin
     TPasCompletion.CaretSource(AText, APasLine, APasCol));
   LTree := TPasParser.ParseFile(LPre, LDiags);
   LModel := TPasSemaResolver.Analyze(LTree, False, FPlatform);
+  // The hint directives (`deprecated` above all) on the overlay's own
+  // symbols, which only a model reporting warnings gets stamped - what tags
+  // an item deprecated (TLspCompletionEntry.Deprecated). A project model has
+  // them when the project reports warnings or hints.
   try
+    LModel.StampHintFlags;
     LCompletion := TPasCompletion.Create(LModel, AProject, AProjectMid);
     try
       // A row per overload, each with its own parameters, as the native Code
@@ -2126,6 +2301,23 @@ begin
           LItems[LIdx].Kind, LValueTypes);
         LEntry.SortText := BucketSort(LItems[LIdx].Match, LItems[LIdx].Conv,
           LItems[LIdx].Bucket, LItems[LIdx].Name);
+        // The hint directive is on the declaring model's symbol: the overlay
+        // model for Mid -1, the project's otherwise. Of collapsed overloads,
+        // the one the row represents decides.
+        if (LItems[LIdx].Sym <> NIL_SYM) and (LItems[LIdx].Bucket <> cbKeyword)
+        then
+        begin
+          if LItems[LIdx].Mid < 0 then
+            LValueModel := LModel
+          else if AProject <> nil then
+            LValueModel := AProject.Model(LItems[LIdx].Mid)
+          else
+            LValueModel := nil;
+          LEntry.Deprecated := (LValueModel <> nil) and
+            (LItems[LIdx].Sym >= 0) and
+            (LItems[LIdx].Sym <= High(LValueModel.Symbols)) and
+            (sfHintDeprecated in LValueModel.Symbols[LItems[LIdx].Sym].Flags);
+        end;
         LEntry.Match := Ord(LItems[LIdx].Match);
         Result.Items[LIdx] := LEntry;
       end;
@@ -2149,8 +2341,10 @@ var
   LModel: TPasSemaModel;
   LCompletion: TPasCompletion;
   LInfo: TPasCallInfo;
-  LIdx: Integer;
+  LIdx, LLead, LVariadic: Integer;
   LSig: TLspSignatureItem;
+  LIntrinsic: TArray<Boolean>;
+  LSymModel: TPasSemaModel;
 begin
   Result := Default(TLspSignatureHelpAnswer);
   Result.Provider := 'pastree/no-call';
@@ -2174,6 +2368,7 @@ begin
       Result.CallCol := LInfo.OpenCol;
       Result.ActiveParam := LInfo.ArgIndex;
       SetLength(Result.Signatures, Length(LInfo.Targets));
+      SetLength(LIntrinsic, Length(LInfo.Targets));
       for LIdx := 0 to High(LInfo.Targets) do
       begin
         LSig.SigLabel := LInfo.Targets[LIdx].Name
@@ -2181,7 +2376,23 @@ begin
         if LInfo.Targets[LIdx].ResultText <> '' then
           LSig.SigLabel := LSig.SigLabel + ': '
             + LInfo.Targets[LIdx].ResultText;
-        LSig.Params := SplitParamLabels(LInfo.Targets[LIdx].ParamsText);
+        // An intrinsic's optional groups are notation, not parameters: the
+        // label keeps them, the entries do not (WithoutOptionalGroups).
+        if LInfo.Targets[LIdx].Mid < 0 then
+          LSymModel := LModel
+        else if AProject <> nil then
+          LSymModel := AProject.Model(LInfo.Targets[LIdx].Mid)
+        else
+          LSymModel := nil;
+        LIntrinsic[LIdx] := (LSymModel <> nil) and
+          (LInfo.Targets[LIdx].Sym >= 0) and
+          (LInfo.Targets[LIdx].Sym <= High(LSymModel.Symbols)) and
+          (sfBuiltin in LSymModel.Symbols[LInfo.Targets[LIdx].Sym].Flags);
+        if LIntrinsic[LIdx] then
+          LSig.Params := SplitParamLabels(
+            WithoutOptionalGroups(LInfo.Targets[LIdx].ParamsText))
+        else
+          LSig.Params := SplitParamLabels(LInfo.Targets[LIdx].ParamsText);
         Result.Signatures[LIdx] := LSig;
       end;
       // Prefer the first overload that still has a parameter for the
@@ -2192,6 +2403,35 @@ begin
         begin
           Result.ActiveSignature := LIdx;
           Break;
+        end;
+      // AN INTRINSIC'S ARGUMENT IS NOT ITS ENTRY BY POSITION: a leading file
+      // group (`[var F: Text;] Args`) is in play only when the first argument
+      // is a file (CallFirstArgIsFile) - `Writeln(S, I)` writes S - and a
+      // variadic tail (`Args`, `...`) is the entry of every argument it
+      // absorbs. activeParameter 1 with one entry, or naming the file for a
+      // value, was the answer before 2026-12-11.
+      if (Length(Result.Signatures) > 0) and
+         LIntrinsic[Result.ActiveSignature] then
+        with Result.Signatures[Result.ActiveSignature] do
+        begin
+          LLead := 0;
+          if LInfo.Targets[Result.ActiveSignature].ParamsText
+               .TrimLeft(['(', ' ']).StartsWith('[') and (Length(Params) > 1)
+             and not CallFirstArgIsFile(LModel, AProject, LInfo.CallNode) then
+            LLead := 1;
+          LVariadic := -1;
+          for LIdx := 0 to High(Params) do
+            if (Params[LIdx] = '...') or SameText(Params[LIdx], 'Args') or
+               Params[LIdx].EndsWith(' Args') then
+            begin
+              LVariadic := LIdx;
+              Break;
+            end;
+          Result.ActiveParam := LInfo.ArgIndex + LLead;
+          if (LVariadic >= 0) and (Result.ActiveParam > LVariadic) then
+            Result.ActiveParam := LVariadic;
+          if Result.ActiveParam > High(Params) then
+            Result.ActiveParam := High(Params);
         end;
       // True with no targets is CallAt's honest "a call whose name nothing
       // resolves" - the handler answers null either way, but the log line

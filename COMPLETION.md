@@ -374,8 +374,12 @@ parameters (`Status <> AStatus`).
    click on stable code, exactly wrong per keystroke (a full rebuild is ~15 s
    on the reference project). The completion rule is: answer from the snapshot
    that exists, now.
-   - No snapshot, or a build in flight → empty `CompletionList` with
-     `isIncomplete: true` (a legal "ask me again"), in microseconds.
+   - No snapshot yet → the standalone list (locals, own-unit names,
+     keywords) with `isIncomplete: true` (a legal "ask me again"). The same
+     flag marks a document whose text the analysis has not yet taken in. A
+     list answered from a complete snapshot says `isIncomplete: false`. (It
+     said false before the first analysis too, until 0.96.5's audit: a
+     truncated list a client had no reason to ask for again.)
    - Snapshot present → call the seam. The snapshot may trail the text; that
      staleness is acknowledged and lives on the PasTree side of the seam
      (its plan owns "stale model + fresh parse of the one edited file"). The
@@ -384,7 +388,8 @@ parameters (`Status <> AStatus`).
    - Completion never schedules a rebuild either - `didChange` already did.
 3. **Response**: `CompletionList` with `isIncomplete` and items carrying
    `label`, `kind`, `detail`, `sortText`, and a `textEdit` built from the
-   provider's replace span. Always `textEdit`, never bare `insertText` - the
+   provider's replace span. A name declared `deprecated` also carries
+   `tags: [1]` (CompletionItemTag.Deprecated), so a client strikes it out. Always `textEdit`, never bare `insertText` - the
    span is authoritative and survives a cursor that moved while the answer was
    in flight.
 4. **Cancellation**: nothing new - `$/cancelRequest` and the cancel-poll
@@ -392,8 +397,9 @@ parameters (`Status <> AStatus`).
 5. **Log line**: `completion <file>:<line>:<col> in <N> ms -> <M> items
    (<provider>)` - same discipline as `analysis done`/navigation lines; the
    log is the diagnosis surface for "completion shows nothing".
-6. **Harness** (`LspClientSmoke`, section 5b): the request answers; items are
-   filtered by the typed prefix; every item's `textEdit` range is exactly the
+6. **Harness** (`LspClientSmoke`, section 5b): the request answers; the
+   client, not the server, filters by the typed prefix (the checks look for
+   the expected names among all items); every item's `textEdit` range is exactly the
    typed token; and the replace span survives the UTF-16 column conversion on
    the Cyrillic fixture line (`DemoUnicode.pas` - same line the decode split
    was pinned on). The checks pin the CONTRACT, not the vocabulary: when

@@ -31,7 +31,7 @@
     {"id":"one-line.dead-then-part-only","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["${line:l35}:17  C35 = -35;  comment"],"hasNot":["{@l35} comment"]},
     {"id":"in-a-routine-body","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@dbody} comment"],"hasNot":["{@body0} comment","{@lbody} comment","{@lbody2} comment","{@bodyEnd} comment"]},
     {"id":"live-chain.markers-are-not-grey","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","hasNot":[" {$IFDEF COND_ON} comment\n${line:l1}:","{$ENDIF} comment\n${line:l2}"," {$IFEND} comment"]},
-    {"id":"include-file.dead-branch","method":"textDocument/semanticTokens/full","file":"StructCond.inc","view":"tokens","has":["{@incDead} comment"],"hasNot":["{@incLive} comment"],"xfail":"null: no tokens for an include file, so its dead branch is not greyed"},
+    {"id":"include-file.dead-branch","method":"textDocument/semanticTokens/full","file":"StructCond.inc","view":"tokens","has":["{@incDead} comment"],"hasNot":["{@incLive} comment"]},
     {"id":"2.if.integer-constant","method":"textDocument/semanticTokens/full","file":"StructCond2.pas","view":"tokens","has":["{@d1} comment"],"hasNot":["{@l0} comment","{@l1} comment"]},
     {"id":"2.if.string-constant","method":"textDocument/semanticTokens/full","file":"StructCond2.pas","view":"tokens","has":["{@d2} comment"],"hasNot":["{@l2} comment"]},
     {"id":"2.if.boolean-constant-and-arithmetic","method":"textDocument/semanticTokens/full","file":"StructCond2.pas","view":"tokens","has":["{@d3} comment"],"hasNot":["{@l3} comment"]},
