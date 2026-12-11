@@ -23,7 +23,34 @@ unit PasTreeIdePlugin.TokenShift;
   which base line a line came from can therefore colour nothing but an
   identifier that is spelled exactly like the one the token was for.
 
-  Pure string work - no ToolsAPI - so LspTextSmoke holds it to cases.
+  A SPAN - the server's inactive-code grey, one `comment` token per dead
+  line - has no such test: it is whatever the line holds. So it is carried
+  only onto a line the pass has POSITIVELY matched to its base row
+  (SpanSafe), never onto a guess. Until 0.96.5 it went onto any base row the
+  shift named, and between an edit and the next answer a LIVE line went grey
+  (the audit of 2026-12-11, PluginLogicAudit): a line typed below a dead
+  block that reads like a line inside it, a new line landing on a dead
+  line's row, a pass that starts on the edited line. Positively matched
+  means all of:
+  - the line is unchanged (Same), found at its base row - an edited or new
+    line carries no span until the answer; for a moment an edited dead line
+    is not grey, which is the price, and the right way round;
+  - in base order: inserts and deletes move lines but never past each other,
+    so a line matched to a base row at or above the pass's last match is a
+    copy (a dead block pasted below itself), not a moved line, and is not
+    matched at all;
+  - the stretch between it and the pass's previous match - the edited,
+    inserted or deleted lines on both sides - holds no compiler directive.
+    A directive written, removed or edited there may have changed what is
+    dead, so the rest of the pass carries no span (Void);
+  - the first match of a pass is in place, or the pass started at row 1 and
+    the lines above it were seen: a pass that starts below an unseen
+    insert/delete cannot tell a moved block from a copy, and carries none.
+  The pass's rows the paint never visits (an empty line has no run) are not
+  seen and cannot dirty the stretch; a directive in one would be missed.
+
+  Pure string work - no ToolsAPI - so LspTextSmoke and PluginLogicAudit hold
+  it to cases.
 }
 
 interface
@@ -42,16 +69,40 @@ type
     /// at the end, and how much longer the line is now.</summary>
     Prefix, Suffix, Delta: Integer;
     BaseLine: string;
+    /// <summary>Same, and positively matched (the unit header): a span of
+    /// the base row may be painted on it.</summary>
+    SpanSafe: Boolean;
+  end;
+
+  /// <summary>
+  /// One paint pass's state, carried from line to line top to bottom. Start
+  /// a pass with Default(TShiftPass).
+  /// </summary>
+  TShiftPass = record
+    /// <summary>Row offset (base row - row) of the last line matched: tried
+    /// first, updated on a match.</summary>
+    Offset: Integer;
+    /// <summary>Base row of the last match, 0 = none yet.</summary>
+    LastBase: Integer;
+    /// <summary>First row the pass looked at, 0 = none yet.</summary>
+    FirstRow: Integer;
+    /// <summary>An unmatched line since the last match held a directive.
+    /// </summary>
+    Dirty: Boolean;
+    /// <summary>No span is carried for the rest of the pass.</summary>
+    Void: Boolean;
   end;
 
 /// <summary>
 /// Where row ARow (1-based) of the editor, holding ACurrent, came from in
-/// ABase (the tokens' text, one string per line). AHintOffset is the paint
-/// pass's state: the row offset of the last line matched, tried first and
-/// updated on a match. Start a pass with 0.
+/// ABase (the tokens' text, one string per line). APass is the paint pass's
+/// state (TShiftPass).
 /// </summary>
 function ShiftForLine(const ABase: TArray<string>; ARow: Integer;
-  const ACurrent: string; var AHintOffset: Integer): TLineShift;
+  const ACurrent: string; var APass: TShiftPass): TLineShift;
+
+/// <summary>Whether ALine holds the start of a compiler directive.</summary>
+function HoldsDirective(const ALine: string): Boolean;
 
 /// <summary>
 /// The token [AFrom, ATo) - 1-based columns of the base line, ATo exclusive
@@ -63,10 +114,9 @@ function ShiftToken(const AShift: TLineShift; const ACurrent: string;
 
 /// <summary>
 /// A SPAN [AFrom, ATo) of the base line - an inactive line's stretch, not a
-/// name - on the current line. Unlike ShiftToken an edit INSIDE the span
-/// keeps it: typing in a dead branch leaves the line dead, so each end is
-/// carried on its own (before the edit where it was, after it by Delta).
-/// False only when an end falls inside the edit.
+/// name - on the current line: where it was, on a line the pass positively
+/// matched (SpanSafe), clipped to the line. False on any other line - an
+/// edited line included, since nothing in its text says it is still dead.
 /// </summary>
 function ShiftSpan(const AShift: TLineShift; const ACurrent: string;
   AFrom, ATo: Integer; out ANewFrom, ANewTo: Integer): Boolean;
@@ -104,23 +154,35 @@ begin
       Result[LIdx] := Copy(Result[LIdx], 1, Length(Result[LIdx]) - 1);
 end;
 
-function ShiftForLine(const ABase: TArray<string>; ARow: Integer;
-  const ACurrent: string; var AHintOffset: Integer): TLineShift;
-var
-  LK, LIdx, LBaseLen, LCurLen, LMin, LFound: Integer;
+function HoldsDirective(const ALine: string): Boolean;
+begin
+  Result := (Pos('{$', ALine) > 0) or (Pos('(*$', ALine) > 0);
+end;
 
+function ShiftForLine(const ABase: TArray<string>; ARow: Integer;
+  const ACurrent: string; var APass: TShiftPass): TLineShift;
+var
+  LK, LIdx, LBaseLen, LCurLen, LMin, LFound, LBaseRow, LScanFrom: Integer;
+  LClean: Boolean;
+
+  // Base row ARow + AOffset reads as the line, and lies below the pass's
+  // last match: lines move past no other line (the unit header).
   function Matches(AOffset: Integer): Boolean;
   var
     LB: Integer;
   begin
     LB := ARow - 1 + AOffset;
-    Result := (LB >= 0) and (LB <= High(ABase)) and (ABase[LB] = ACurrent);
+    Result := (LB >= 0) and (LB <= High(ABase)) and
+      ((APass.LastBase = 0) or (LB + 1 > APass.LastBase)) and
+      (ABase[LB] = ACurrent);
   end;
 
 begin
   Result := Default(TLineShift);
   if ARow < 1 then
     Exit;
+  if APass.FirstRow = 0 then
+    APass.FirstRow := ARow;
   // A blank line carries no token, and it matches every other blank line:
   // it must not move the pass's offset either.
   if Trim(ACurrent) = '' then
@@ -128,8 +190,8 @@ begin
   // The line unchanged: at the pass's offset (below an inserted line, where
   // the rest of the pass stands too), in place, or among the rows around.
   LFound := MaxInt;
-  if Matches(AHintOffset) then
-    LFound := AHintOffset
+  if Matches(APass.Offset) then
+    LFound := APass.Offset
   else if Matches(0) then
     LFound := 0
   else
@@ -146,13 +208,44 @@ begin
       end;
   if LFound <> MaxInt then
   begin
-    AHintOffset := LFound;
-    Result.BaseRow := ARow + LFound;
+    LBaseRow := ARow + LFound;
+    // The stretch since the previous match - or, for the pass's first, since
+    // the pass's first row - must hold no directive on either side.
+    LClean := not APass.Dirty;
+    if APass.LastBase > 0 then
+      LScanFrom := APass.LastBase + 1
+    else if LFound = 0 then
+      LScanFrom := APass.FirstRow
+    else if APass.FirstRow = 1 then
+      LScanFrom := 1
+    else
+    begin
+      // Moved by an insert/delete above the pass, which the pass never saw.
+      LScanFrom := LBaseRow;
+      LClean := False;
+    end;
+    LIdx := LScanFrom;
+    while LClean and (LIdx < LBaseRow) do
+    begin
+      if HoldsDirective(ABase[LIdx - 1]) then
+        LClean := False;
+      Inc(LIdx);
+    end;
+    if not LClean then
+      APass.Void := True;
+    APass.Offset := LFound;
+    APass.LastBase := LBaseRow;
+    APass.Dirty := False;
+    Result.BaseRow := LBaseRow;
     Result.Same := True;
+    Result.SpanSafe := not APass.Void;
     Exit;
   end;
-  // Edited: the base line the pass's offset points at.
-  LIdx := ARow - 1 + AHintOffset;
+  // Edited, or new: a directive typed here may change what is dead below.
+  if HoldsDirective(ACurrent) then
+    APass.Dirty := True;
+  // The base line the pass's offset points at.
+  LIdx := ARow - 1 + APass.Offset;
   if (LIdx < 0) or (LIdx > High(ABase)) then
     Exit;
   Result.BaseRow := LIdx + 1;
@@ -211,36 +304,16 @@ end;
 
 function ShiftSpan(const AShift: TLineShift; const ACurrent: string;
   AFrom, ATo: Integer; out ANewFrom, ANewTo: Integer): Boolean;
-var
-  LEditEnd: Integer;
 begin
   ANewFrom := AFrom;
   ANewTo := ATo;
   Result := False;
-  if AShift.BaseRow = 0 then
-    Exit;
-  if AShift.Same then
-    Exit(True);
-  if (ATo <= AFrom) or (AFrom < 1) then
-    Exit;
-  // 0-based: the span is [AFrom - 1, ATo - 1), the edit replaced
-  // [Prefix, LEditEnd) of the base line.
-  LEditEnd := Length(AShift.BaseLine) - AShift.Suffix;
-  if AFrom - 1 <= AShift.Prefix then
-    // starts before the edit (or at it): where it was
-  else if AFrom - 1 >= LEditEnd then
-    ANewFrom := AFrom + AShift.Delta
-  else
-    Exit;
-  if ATo - 1 >= LEditEnd then
-    ANewTo := ATo + AShift.Delta
-  else if ATo - 1 <= AShift.Prefix then
-    // ends before the edit: where it was
-  else
+  if (AShift.BaseRow = 0) or not AShift.SpanSafe or (ATo <= AFrom) or
+     (AFrom < 1) then
     Exit;
   if ANewTo > Length(ACurrent) + 1 then
     ANewTo := Length(ACurrent) + 1;
-  Result := (ANewFrom >= 1) and (ANewTo > ANewFrom);
+  Result := ANewTo > ANewFrom;
 end;
 
 end.

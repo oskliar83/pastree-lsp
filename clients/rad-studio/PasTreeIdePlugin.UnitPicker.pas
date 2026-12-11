@@ -120,12 +120,14 @@ end;
 procedure UseChosenUnit(const AView: IOTAEditView; const AFileName: string;
   const ARow: TLspUnitRow; AImplementation: Boolean);
 var
-  LLenAtRequest: Integer;
+  LAtRequest: TBufferSnapshot;
 begin
-  LLenAtRequest := BufferByteLength(AView);
+  LAtRequest := TakeBufferSnapshot(AView);
   LspUseUnit(AFileName, ARow.Name, AImplementation,
     procedure(ASuccess: Boolean; const AAnswer: TLspUseUnit;
       const AError: string)
+    var
+      LNowView: IOTAEditView;
     begin
       if not GAlive then
         Exit;
@@ -139,13 +141,28 @@ begin
         LogDiagnostic('Use Unit: ' + AAnswer.Provider);
         Exit;
       end;
-      if (LLenAtRequest < 0) or (BufferByteLength(AView) <> LLenAtRequest) then
+      { Looked up again, not the view the request was made with: that one may
+        have been closed while the server answered (LiveViewOf). }
+      LNowView := LiveViewOf(AFileName);
+      if not Assigned(LNowView) then
+      begin
+        LogDiagnostic('Use Unit: ' + ExtractFileName(AFileName) + ' was closed '
+          + 'while the server was answering - nothing was written.');
+        Exit;
+      end;
+      if LNowView.Buffer.IsReadOnly then
+      begin
+        LogDiagnostic('Use Unit: ' + ExtractFileName(AFileName) + ' is read-only'
+          + ' - nothing was written.');
+        Exit;
+      end;
+      if not BufferUnchanged(LNowView, LAtRequest) then
       begin
         LogDiagnostic('Use Unit: the buffer changed while the server was '
           + 'answering - nothing was written. Try again.');
         Exit;
       end;
-      ApplyUseUnitEdit(AView, AAnswer.Edits[0]);
+      ApplyUseUnitEdit(LNowView, AAnswer.Edits[0]);
       LspLogDetail(Format('useUnit: %s written into the %s uses of %s',
         [ARow.Name, AAnswer.Section, ExtractFileName(AFileName)]));
     end);

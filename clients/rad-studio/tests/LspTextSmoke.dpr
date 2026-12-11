@@ -314,12 +314,12 @@ const
   cField = '    FData: TList;';
 var
   LBase: TArray<string>;
-  LHint: Integer;
+  LHint: TShiftPass;
 
   // Where the TList token lands on ACurrent, painted as row ARow; -1 when
   // it is left out.
   function Lands(ARow: Integer; const ACurrent: string;
-    var AHint: Integer): Integer;
+    var AHint: TShiftPass): Integer;
   var
     LShift: TLineShift;
     LFrom, LTo: Integer;
@@ -335,9 +335,9 @@ var
   procedure CheckLands(ARow: Integer; const ACurrent: string; AWant: Integer;
     const AName: string);
   var
-    LOwnHint: Integer;
+    LOwnHint: TShiftPass;
   begin
-    LOwnHint := 0;
+    LOwnHint := Default(TShiftPass);
     Check(Lands(ARow, ACurrent, LOwnHint) = AWant, AName);
   end;
 
@@ -369,58 +369,54 @@ begin
 
   // A line inserted above: the field is now row 6, and the pass's offset
   // carries the rows below it.
-  LHint := 0;
+  LHint := Default(TShiftPass);
   Check(Lands(6, cField, LHint) = 12,
     'a line moved down by an insertion above is found by its text');
-  Check(LHint = -1, 'and the pass remembers the offset');
+  Check(LHint.Offset = -1, 'and the pass remembers the offset');
   LShift := ShiftForLine(LBase, 7, '  end;', LHint);
   Check(LShift.Same and (LShift.BaseRow = 6),
     'the next line is tried at that offset first');
-  LHint := -1;
+  LHint := Default(TShiftPass);
+  LHint.Offset := -1;
   Check(Lands(6, '    FXData: TList;', LHint) = 13,
     'an edited line below an insertion maps through the pass''s offset');
 
-  LHint := 3;
+  LHint := Default(TShiftPass);
+  LHint.Offset := 3;
   LShift := ShiftForLine(LBase, 7, '   ', LHint);
-  Check((LShift.BaseRow = 0) and (LHint = 3),
+  Check((LShift.BaseRow = 0) and (LHint.Offset = 3),
     'a blank line paints nothing and does not move the offset');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(LBase, 40, 'begin', LHint);
   Check(LShift.BaseRow = 0, 'a row past the base text paints nothing');
 
   // The suffix never reaches into the prefix.
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(['aa'], 1, 'aaa', LHint);
   Check((LShift.Prefix = 2) and (LShift.Suffix = 0) and (LShift.Delta = 1),
     'aa -> aaa is one insertion after the common prefix');
   Check(not ShiftToken(LShift, 'aaa', 1, 3, LFrom, LTo),
     'and a token the insertion extends is left out');
 
-  // ShiftSpan: an inactive line's stretch survives an edit inside it.
-  LHint := 0;
+  // ShiftSpan: an inactive line's stretch goes only onto a line the pass
+  // matched unchanged (TokenShift's header) - an edited line waits.
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(['  Log(''dead'');'], 1, '  Log(''dead'');', LHint);
   Check(ShiftSpan(LShift, '  Log(''dead'');', 1, 15, LFrom, LTo) and
     (LFrom = 1) and (LTo = 15), 'ShiftSpan: an unchanged line keeps its span');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(['  Log(''dead'');'], 1, '  Log(''dead!'');', LHint);
-  Check(ShiftSpan(LShift, '  Log(''dead!'');', 1, 15, LFrom, LTo) and
-    (LFrom = 1) and (LTo = 16),
-    'ShiftSpan: typing inside a dead line stretches its span over the edit');
-  LHint := 0;
-  LShift := ShiftForLine(['  X := 1; {$ENDIF}'], 1,
-    '  X := 1; {$ENDIF} // n', LHint);
-  Check(ShiftSpan(LShift, '  X := 1; {$ENDIF} // n', 1, 11, LFrom, LTo) and
+  Check(not ShiftSpan(LShift, '  Log(''dead!'');', 1, 15, LFrom, LTo),
+    'ShiftSpan: an edited line carries no span until the answer');
+  LHint := Default(TShiftPass);
+  LShift := ShiftForLine(['  X := 1; {$ENDIF}'], 1, '  X := 1; {$ENDIF}', LHint);
+  Check(ShiftSpan(LShift, '  X := 1; {$ENDIF}', 1, 11, LFrom, LTo) and
     (LFrom = 1) and (LTo = 11),
-    'ShiftSpan: typing after a span that ends mid-line leaves it in place');
-  LHint := 0;
-  LShift := ShiftForLine(['{$ELSE} Y := 2;'], 1, '{$ELSE}  Y := 2;', LHint);
-  Check(ShiftSpan(LShift, '{$ELSE}  Y := 2;', 9, 16, LFrom, LTo) and
-    (LFrom = 9) and (LTo = 17),
-    'ShiftSpan: an insertion at a span''s start goes into the span');
-  LHint := 0;
-  LShift := ShiftForLine(['abcdef'], 1, 'abXYZef', LHint);
-  Check(not ShiftSpan(LShift, 'abXYZef', 4, 6, LFrom, LTo),
-    'ShiftSpan: a span whose start the edit replaced is left out');
+    'ShiftSpan: a span that ends mid-line, the line unchanged: in place');
+  LHint := Default(TShiftPass);
+  LShift := ShiftForLine(['abc'], 1, 'abc', LHint);
+  Check(ShiftSpan(LShift, 'abc', 1, 9, LFrom, LTo) and (LTo = 4),
+    'ShiftSpan: a span past the line''s end is clipped to it');
 end;
 
 { The configuration switch watch's debounce (PasTreeIdePlugin.ConfigSwitch):

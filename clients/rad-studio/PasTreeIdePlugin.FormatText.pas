@@ -183,9 +183,10 @@ function ApplyFormatByteEdits(const ABuffer: UTF8String;
 
 /// <summary>
 /// Where byte AOffset of the old buffer is after AEdits: shifted by the edits
-/// before it; strictly inside a replaced span, the end of its replacement - a
-/// caret in a re-laid gap lands on the token after it; at a span's start it
-/// stays where it is, after the token before.
+/// before it. Strictly inside a replaced span: a word whose case changed (the
+/// replacement as long as the span) keeps the caret between the same letters;
+/// a re-laid whitespace gap puts it at the replacement's end, on the token
+/// after it. At a span's start it stays where it is, after the token before.
 /// </summary>
 function MapOffsetThroughEdits(AOffset: Integer;
   const AEdits: TArray<TFormatByteEdit>): Integer;
@@ -523,6 +524,16 @@ begin
   Result := Result + Copy(ABuffer, LFrom + 1, MaxInt);
 end;
 
+function HoldsBlank(const AText: UTF8String): Boolean;
+var
+  LIdx: Integer;
+begin
+  for LIdx := 1 to Length(AText) do
+    if AText[LIdx] <= ' ' then
+      Exit(True);
+  Result := False;
+end;
+
 function MapOffsetThroughEdits(AOffset: Integer;
   const AEdits: TArray<TFormatByteEdit>): Integer;
 var
@@ -535,8 +546,18 @@ begin
     if AEdits[LIdx].Start >= AOffset then
       Break;
     if AOffset < AEdits[LIdx].Stop then
-      // Inside the replaced gap: the token after it.
+    begin
+      // A re-cased word - FormatByteEdits lets nothing else through but
+      // whitespace, so a replacement as long as the span and without a blank
+      // is one: the same letters, the caret between the same two. Until
+      // 0.96.5 it jumped to the word's end (the audit of 2026-12-11). Two
+      // blanks become a line break of the same length: that is a gap.
+      if (Length(AEdits[LIdx].Text) = AEdits[LIdx].Stop - AEdits[LIdx].Start)
+         and not HoldsBlank(AEdits[LIdx].Text) then
+        Exit(AOffset + LShift);
+      // Inside a re-laid gap: the token after it.
       Exit(AEdits[LIdx].Start + LShift + Length(AEdits[LIdx].Text));
+    end;
     Inc(LShift, Length(AEdits[LIdx].Text) - (AEdits[LIdx].Stop - AEdits[LIdx].Start));
   end;
   Result := AOffset + LShift;

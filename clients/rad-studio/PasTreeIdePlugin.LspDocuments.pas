@@ -56,6 +56,13 @@ uses
   PasTreeIdePlugin.LspClient;
 
 type
+  /// <summary>A buffer's bytes at one moment - see TakeBufferSnapshot.
+  /// </summary>
+  TBufferSnapshot = record
+    Valid: Boolean;
+    Bytes: TBytes;
+  end;
+
   /// <summary>
   /// Tracks which text the server was last given for each document, so Sync
   /// can send didOpen/didChange/didClose only where something moved.
@@ -236,22 +243,41 @@ procedure LspToIde(ALine, ACharacter: Integer; out ARow, ACol: Integer);
 function IsPascalSourceFile(const AFileName: string): Boolean;
 
 /// <summary>
-/// The view's buffer length in bytes, or -1 if it cannot be read.
+/// The view's buffer as it is now, byte for byte - Valid False when it cannot
+/// be read.
 ///
-/// THE STALENESS MEASURE FOR ANY FEATURE THAT WRITES A SERVER'S ANSWER BACK.
-/// An answer's row/col describe the snapshot the server was given, and the
-/// edits are applied at absolute offsets resolved from them, so they remain
-/// valid exactly as long as the amount of text before each site is unchanged:
-/// a same-length replacement shifts nothing, anything that grows or shrinks
-/// the buffer shifts everything after it. So the length is very nearly the
-/// exact condition rather than an approximation of it, and it costs one
-/// integer at request time and one at answer time - the IDE hands the content
-/// out as a memory stream and only its size is touched, never its text.
-///
-/// Here rather than in each feature because two of them need it (class
-/// completion and block close) and a third eventually will.
+/// THE STALENESS MEASURE FOR ANY FEATURE THAT WRITES A SERVER'S ANSWER BACK
+/// (Class Complete, Sync Prototypes, Annotate Arguments, Use Unit, Block
+/// Close). An answer's row/col describe the text the server was given, and
+/// the edits are applied at offsets resolved from them, so they hold exactly
+/// as long as the buffer is that text. Until 0.96.5 the measure was the
+/// buffer's LENGTH, on the reasoning that a same-length replacement shifts
+/// nothing - but it changes what stands at the site, and a range Sync
+/// Prototypes deletes then covers other characters than the header it was
+/// computed for (overtype, a paste over an equal-length selection, a case
+/// change; the audit of 2026-12-11). Now the bytes are compared. The cost is
+/// the one the length already paid - IOTAEditorContent.Content, the IDE's
+/// memory stream - plus a copy of it at request time and a memory compare at
+/// answer time, both small next to that read; nothing per keystroke but Block
+/// Close's Enter, which read the stream for its length already.
 /// </summary>
-function BufferByteLength(const AView: IOTAEditView): Integer;
+function TakeBufferSnapshot(const AView: IOTAEditView): TBufferSnapshot;
+
+/// <summary>
+/// Whether AView's buffer still holds exactly ASnapshot's bytes. False when
+/// either cannot be read.
+/// </summary>
+function BufferUnchanged(const AView: IOTAEditView;
+  const ASnapshot: TBufferSnapshot): Boolean;
+
+/// <summary>
+/// A view of the open buffer of AFileName, looked up NOW - for the callback
+/// of a request made with a view in hand: that view may have been closed
+/// while the server answered, and an interface to a closed view is not one to
+/// call. The buffer's own top view, whether or not its tab is in front; nil
+/// when the file is no longer open.
+/// </summary>
+function LiveViewOf(const AFileName: string): IOTAEditView;
 
 implementation
 
@@ -266,12 +292,13 @@ uses
   PasLsp.SourceText,
   PasTreeIdePlugin.Timing;
 
-function BufferByteLength(const AView: IOTAEditView): Integer;
+{ The IDE's memory stream of AView's buffer, nil when it cannot be had. }
+function BufferStream(const AView: IOTAEditView): TMemoryStream;
 var
   LContent: IOTAEditorContent;
   LStream: IStream;
 begin
-  Result := -1;
+  Result := nil;
   if not Assigned(AView) or not Assigned(AView.Buffer) then
     Exit;
   if not Supports(AView.Buffer, IOTAEditorContent, LContent) then
@@ -279,7 +306,61 @@ begin
   LStream := LContent.Content;
   if not Assigned(LStream) then
     Exit;
-  Result := (LStream as TIMemoryStream).MemoryStream.Size;
+  Result := (LStream as TIMemoryStream).MemoryStream;
+end;
+
+function TakeBufferSnapshot(const AView: IOTAEditView): TBufferSnapshot;
+var
+  LStream: TMemoryStream;
+begin
+  Result := Default(TBufferSnapshot);
+  LStream := BufferStream(AView);
+  if LStream = nil then
+    Exit;
+  SetLength(Result.Bytes, LStream.Size);
+  if LStream.Size > 0 then
+    Move(LStream.Memory^, Result.Bytes[0], LStream.Size);
+  Result.Valid := True;
+end;
+
+function BufferUnchanged(const AView: IOTAEditView;
+  const ASnapshot: TBufferSnapshot): Boolean;
+var
+  LStream: TMemoryStream;
+begin
+  Result := False;
+  if not ASnapshot.Valid then
+    Exit;
+  LStream := BufferStream(AView);
+  if (LStream = nil) or (LStream.Size <> Length(ASnapshot.Bytes)) then
+    Exit;
+  Result := (LStream.Size = 0) or
+    CompareMem(LStream.Memory, @ASnapshot.Bytes[0], LStream.Size);
+end;
+
+function LiveViewOf(const AFileName: string): IOTAEditView;
+var
+  LServices: IOTAEditorServices;
+  LIterator: IOTAEditBufferIterator;
+  LBuffer: IOTAEditBuffer;
+  I: Integer;
+begin
+  Result := nil;
+  if (AFileName = '') or
+     not Supports(BorlandIDEServices, IOTAEditorServices, LServices) or
+     not LServices.GetEditBufferIterator(LIterator) then
+    Exit;
+  for I := 0 to LIterator.Count - 1 do
+  begin
+    LBuffer := LIterator.EditBuffers[I];
+    if Assigned(LBuffer) and SameText(LBuffer.FileName, AFileName) then
+    begin
+      Result := LBuffer.TopView;
+      if Assigned(Result) and not Assigned(Result.Buffer) then
+        Result := nil;
+      Exit;
+    end;
+  end;
 end;
 
 var

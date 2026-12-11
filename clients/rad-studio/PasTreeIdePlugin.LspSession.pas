@@ -1769,6 +1769,7 @@ type
     FDestroying: Boolean;
     procedure StoreClosure(AParams: TJSONValue);
     procedure StoreDiagnosticCounts(AParams: TJSONValue);
+    procedure ForgetServerState;
     function BuildOptions(const AProject: IOTAProject;
       out APlatform, AConfig: string): TLspInitOptions;
     function EnsureSession: Boolean;
@@ -2057,6 +2058,11 @@ var
   // The generated .dcu tabs' teardown trigger; see
   // LspSetSessionRestartListener.
   GSessionRestartListener: TProc;
+  // > 0 while ForgetServerState tells the diagnostics listeners that a
+  // server's diagnostics are gone: a listener that asks something then (the
+  // outline asks for the file again) must not start a server from inside a
+  // teardown or a dying connection's dispatch - EnsureSession says no.
+  GForgetting: Integer;
 
 type
   // TTimer.OnTimer wants a method; the watch itself is per session.
@@ -2519,6 +2525,39 @@ begin
   FErrorCount := AParams.GetValue<Integer>('errors', 0);
   FWarningCount := AParams.GetValue<Integer>('warnings', 0);
   FHintCount := AParams.GetValue<Integer>('hints', 0);
+end;
+
+{ THE SERVER WENT AWAY - crashed, killed, stopped, or torn down for a
+  restart (TLspClient.OnGone), or the session is leaving the pool: what it
+  published goes with it. Until 0.96.5 the cache and the counts stayed, so
+  the previous server's squiggles, gutter marks, native Error Insight marks
+  and the status bar's [N] stood until the new server's first publish -
+  forever when it never started (the audit of 2026-12-11). Each file that had
+  diagnostics is told to the listeners as having none, so every painter and
+  the native marks take theirs off. }
+procedure TLspSession.ForgetServerState;
+var
+  LPaths: TArray<string>;
+  LPath: string;
+  LListener: TLspDiagnosticsChangedProc;
+begin
+  FErrorCount := 0;
+  FWarningCount := 0;
+  FHintCount := 0;
+  if FDiagnostics = nil then
+    Exit;
+  LPaths := FDiagnostics.Keys.ToArray;
+  FDiagnostics.Clear;
+  if FDestroying or (LPaths = nil) or not Assigned(GDiagnosticsListeners) then
+    Exit;
+  Inc(GForgetting);
+  try
+    for LPath in LPaths do
+      for LListener in GDiagnosticsListeners.Values.ToArray do
+        LListener(LPath);
+  finally
+    Dec(GForgetting);
+  end;
 end;
 
 { publishDiagnostics params -> the per-file cache: uri, then per diagnostic
@@ -3156,6 +3195,9 @@ begin
   // Never resurrect a session that is being torn down - see Destroy.
   if FDestroying then
     Exit;
+  // Nor start a server from a listener told that one went away.
+  if GForgetting > 0 then
+    Exit;
 
   if FExePath = '' then
   begin
@@ -3250,6 +3292,11 @@ begin
       begin
         FDocs.ResendAll;
         FDocs.Sync;
+      end;
+    FClient.OnGone :=
+      procedure
+      begin
+        ForgetServerState;
       end;
 
     { publishDiagnostics is CACHED here for the painted-squiggle layer
@@ -6334,6 +6381,9 @@ begin
       back through ActiveSession into this very list. By then the doomed
       session must already be out of it and the list must be consistent. }
     LDoomed := FSessions.Extract(FSessions[LIdx]);
+    // Out of the pool: its files' diagnostics are nobody's now. Told while
+    // its client still stands; Destroy tells nobody.
+    LDoomed.ForgetServerState;
     // Not freed here: this may be running inside LDoomed's own dispatch.
     // DisposeDoomed frees it now if it is not, else on a later Activate.
     FDoomed.Add(LDoomed);

@@ -203,6 +203,7 @@ type
     FOnLog: TLspLogProc;
     FOnNotification: TLspNotifyProc;
     FOnReady: TProc;
+    FOnGone: TProc;
     FConn: TLspConnection;
     FState: TLspClientState;
     FOptions: TLspInitOptions;
@@ -400,6 +401,15 @@ type
     /// them, so without this it would answer from stale text on disk.
     /// </summary>
     property OnReady: TProc read FOnReady write FOnReady;
+
+    /// <summary>
+    /// Fires when a server that was started goes away: its connection lost
+    /// (a crash, a kill), or a Stop / a restart's Teardown of it. Not from
+    /// the destructor. What the server published - diagnostics, counts - is
+    /// the dead server's from then on; the session drops it here (0.96.5:
+    /// until then the squiggles and the status bar's count outlived it).
+    /// </summary>
+    property OnGone: TProc read FOnGone write FOnGone;
 
     /// <summary>
     /// What the last Notify cost, for the timing lines
@@ -696,6 +706,7 @@ end;
 
 destructor TLspClient.Destroy;
 begin
+  FOnGone := nil;   // the owner is being torn down: nothing to tell it
   Teardown;
   DisposeRetired;
   FRetired.Free;
@@ -900,7 +911,10 @@ begin
 end;
 
 procedure TLspClient.Teardown;
+var
+  LWasUp: Boolean;
 begin
+  LWasUp := FState in [lcsStarting, lcsReady];
   if Assigned(FConn) then
   begin
     // Best-effort politeness. The transport's destructor is what actually
@@ -918,6 +932,8 @@ begin
   FServerInfo := '';
   DiscardOutbox('server stopped');
   DisposeRetired;   // normally already done; picks up a deferred disposal
+  if LWasUp and Assigned(FOnGone) then
+    FOnGone;
 end;
 
 procedure TLspClient.ResetRestartPolicy;
@@ -1603,6 +1619,8 @@ begin
   FOutbox.Clear;
   FailAllPending('server connection lost: ' + AReason);
   // FConn is deliberately NOT freed here - see EnsureStarted for why.
+  if Assigned(FOnGone) then
+    FOnGone;
 end;
 
 end.

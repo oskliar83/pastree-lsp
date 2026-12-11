@@ -109,11 +109,12 @@ function PaintedDeadIn(const ABase: TArray<string>;
   const ADead: array of Integer; const ALines: TArray<string>; ARow: Integer;
   AFirstRow: Integer = 1): Boolean;
 var
-  LHint, LRow, LFrom, LTo: Integer;
+  LRow, LFrom, LTo: Integer;
+  LHint: TShiftPass;
   LShift: TLineShift;
 begin
   Result := False;
-  LHint := 0;
+  LHint := Default(TShiftPass);
   for LRow := AFirstRow to ARow do
   begin
     LShift := ShiftForLine(ABase, LRow, ALines[LRow - 1], LHint);
@@ -137,7 +138,8 @@ procedure TestTokenShiftTruths;
 var
   LBase: TArray<string>;
   LShift: TLineShift;
-  LHint, LFrom, LTo, LIdx: Integer;
+  LFrom, LTo, LIdx: Integer;
+  LHint: TShiftPass;
   LText, LBig: string;
 begin
   Writeln('TokenShift: what holds');
@@ -154,13 +156,13 @@ begin
     '    FItem: TBar;'#13#10 +
     '  end;');
   // `TBar` is [12, 16) on row 3.
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(LBase, 3, '    FItem: TBar;', LHint);
   Check(LShift.Same and (LShift.BaseRow = 3) and
     ShiftToken(LShift, '    FItem: TBar;', 12, 16, LFrom, LTo) and
     (LFrom = 12) and (LTo = 16), 'an untouched line keeps its token');
 
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := '    FItems: TBar;';
   LShift := ShiftForLine(LBase, 3, LText, LHint);
   Check(not LShift.Same and (LShift.BaseRow = 3) and
@@ -168,31 +170,31 @@ begin
     (LTo = 17) and (Copy(LText, LFrom, LTo - LFrom) = 'TBar'),
     'a character typed before the type name moves the token with it');
 
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := '    FItem: TBar; // x';
   LShift := ShiftForLine(LBase, 3, LText, LHint);
   Check(ShiftToken(LShift, LText, 12, 16, LFrom, LTo) and (LFrom = 12),
     'text typed after the type name leaves the token where it was');
 
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := '    FItem: TBaar;';
   LShift := ShiftForLine(LBase, 3, LText, LHint);
   Check(not ShiftToken(LShift, LText, 12, 16, LFrom, LTo),
     'a character typed inside the type name drops the token');
 
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := '    FItem: TBar2;';
   LShift := ShiftForLine(LBase, 3, LText, LHint);
   Check(not ShiftToken(LShift, LText, 12, 16, LFrom, LTo),
     'a character typed right after the name made another name: dropped');
 
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := '    FItem: xTBar;';
   LShift := ShiftForLine(LBase, 3, LText, LHint);
   Check(not ShiftToken(LShift, LText, 12, 16, LFrom, LTo),
     'a character typed right before the name made another name: dropped');
 
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := '    FItem: T' + cZhe + 'Bar;';
   LShift := ShiftForLine(LBase, 3, LText, LHint);
   Check(not ShiftToken(LShift, LText, 12, 16, LFrom, LTo),
@@ -200,7 +202,7 @@ begin
 
   // Non-ASCII BEFORE the token: columns are UTF-16 units on both sides.
   LBase := SplitBaseLines('  ' + cZhe + cZhe + ': TBar;');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := '  ' + cZhe + cZhe + cZhe + ': TBar;';
   LShift := ShiftForLine(LBase, 1, LText, LHint);
   Check(ShiftToken(LShift, LText, 7, 11, LFrom, LTo) and (LFrom = 8) and
@@ -209,7 +211,7 @@ begin
 
   // A tab-indented line: the base text holds the tab as one character.
   LBase := SplitBaseLines(#9'X: TBar;');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := #9#9'X: TBar;';
   LShift := ShiftForLine(LBase, 1, LText, LHint);
   Check(ShiftToken(LShift, LText, 5, 9, LFrom, LTo) and (LFrom = 6),
@@ -217,30 +219,30 @@ begin
 
   // Lines inserted and deleted above.
   LBase := SplitBaseLines('one'#10'two'#10'three: TBar;'#10'four');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(LBase, 6, 'three: TBar;', LHint);
-  Check(LShift.Same and (LShift.BaseRow = 3) and (LHint = -3),
+  Check(LShift.Same and (LShift.BaseRow = 3) and (LHint.Offset = -3),
     'three lines pasted above: the line is found three rows up');
   LShift := ShiftForLine(LBase, 7, 'four', LHint);
   Check(LShift.Same and (LShift.BaseRow = 4),
     'and the next line follows at the same offset');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(LBase, 1, 'three: TBar;', LHint);
-  Check(LShift.Same and (LShift.BaseRow = 3) and (LHint = 2),
+  Check(LShift.Same and (LShift.BaseRow = 3) and (LHint.Offset = 2),
     'two lines deleted above: the line is found two rows down');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(LBase, 3, 'three: TBar;', LHint);
   Check(LShift.Same and (LShift.BaseRow = 3),
     'undo of an edit: the line reads as the base again and is itself');
 
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(LBase, 2, '   ', LHint);
-  Check((LShift.BaseRow = 0) and (LHint = 0),
+  Check((LShift.BaseRow = 0) and (LHint.Offset = 0),
     'a blank line carries nothing and does not move the pass');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(LBase, 0, 'one', LHint);
   Check(LShift.BaseRow = 0, 'row 0 is no row');
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LShift := ShiftForLine(nil, 1, 'one', LHint);
   Check(LShift.BaseRow = 0, 'no base text: nothing to carry');
 
@@ -251,21 +253,22 @@ begin
   for LIdx := 1 to 300 do
     LBig := LBig + 'line' + IntToStr(LIdx) + ': TBar;'#10;
   LBase := SplitBaseLines('head'#10'unique: TFoo;'#10 + LBig);
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := 'unique: TFoo;';
   LShift := ShiftForLine(LBase, 260, LText, LHint);
   Check(not LShift.Same and
     not ShiftToken(LShift, LText, 9, 13, LFrom, LTo),
     '258 lines pasted above: the line is not painted with another row''s type');
 
-  // A span: typing inside a dead line keeps it dead.
+  // A span goes only onto a line matched unchanged: an edited dead line
+  // waits for the answer (TokenShift's header - the price of never greying
+  // a live line).
   LBase := DeadBlockBase;
-  LHint := 0;
+  LHint := Default(TShiftPass);
   LText := '  if A and C then begin';
   LShift := ShiftForLine(LBase, 4, LText, LHint);
-  Check(ShiftSpan(LShift, LText, 1, Length(LBase[3]) + 1, LFrom, LTo) and
-    (LFrom = 1) and (LTo = Length(LText) + 1),
-    'typing inside a dead line keeps the whole line grey');
+  Check(not ShiftSpan(LShift, LText, 1, Length(LBase[3]) + 1, LFrom, LTo),
+    'typing inside a dead line: no grey on it until the answer');
   Check(PaintedDead(LBase, LBase, 4) and PaintedDead(LBase, LBase, 5) and
     not PaintedDead(LBase, LBase, 3) and not PaintedDead(LBase, LBase, 7),
     'the untouched text: rows 4 and 5 are dead, the rest is not');
@@ -293,7 +296,7 @@ begin
     '  end;'#10 +                      // 8  typed now, live
     'end;');
   Check(PaintedDead(LBase, LNow, 5), 'the dead `  end;` of row 5 stays grey');
-  KnownLie(not PaintedDead(LBase, LNow, 8),
+  Check(not PaintedDead(LBase, LNow, 8),
     'a live line typed below a dead block is not grey because the block '
     + 'holds a line that reads the same');
 
@@ -314,12 +317,15 @@ begin
     'end;');
   Check(PaintedDead(LBase, LNow, 6) and PaintedDead(LBase, LNow, 7),
     'the dead rows, two rows lower now, stay grey');
-  KnownLie(not PaintedDead(LBase, LNow, 4),
+  Check(not PaintedDead(LBase, LNow, 4),
     'a new live line that lands on the row a dead line stood on is not grey');
 
-  // 3. The mirror: the dead row 4 retyped to read like the live row 7. It
-  //    is matched to row 7 as "unchanged but moved" and loses its grey,
-  //    though it still stands between the same two directives.
+  // 3. The mirror: the dead row 4 retyped to read like the live row 7. The
+  //    line is dead, but it is EDITED, and nothing in its text says so: it
+  //    is not taken for row 7 (that would skip the {$ENDIF} of row 6, so the
+  //    pass carries no grey below it either) nor greyed as row 4. Losing the
+  //    grey of an edited dead line until the answer is the price of never
+  //    greying a live one - decided with the fix of the three above.
   LNow := SplitBaseLines(
     'procedure P;'#10 +
     'begin'#10 +
@@ -329,8 +335,9 @@ begin
     '{$ENDIF}'#10 +
     '  if B then begin'#10 +
     'end;');
-  KnownLie(PaintedDead(LBase, LNow, 4),
-    'a dead line edited to read like a live line nearby stays grey');
+  Check(not PaintedDead(LBase, LNow, 4) and not PaintedDead(LBase, LNow, 5),
+    'a dead line edited to read like a live line nearby: no grey until the '
+    + 'answer, and none below the directive the match would skip');
 
   // 4. A pass that starts ON an edited line. Two comment lines above the
   //    routine were deleted, then the live line after the block was edited,
@@ -363,8 +370,60 @@ begin
   Check(PaintedDeadIn(LBase, [5, 6], LNow, 3, 1) and
     PaintedDeadIn(LBase, [5, 6], LNow, 4, 1),
     'and the dead rows, two rows higher now, stay grey');
-  KnownLie(not PaintedDeadIn(LBase, [5, 6], LNow, 6, 6),
+  Check(not PaintedDeadIn(LBase, [5, 6], LNow, 6, 6),
     'a pass that starts on the edited live line does not paint it grey');
+
+  // Around the fix: what a span is still carried onto, and what not.
+  LBase := DeadBlockBase;
+  // Enter on row 2: the block moves down one row - an insert the pass saw.
+  LNow := SplitBaseLines('procedure P;'#10'begin'#10#10'{$IFDEF NEVER}'#10 +
+    '  if A then begin'#10'  end;'#10'{$ENDIF}'#10'  if B then begin'#10'end;');
+  Check(PaintedDead(LBase, LNow, 5) and PaintedDead(LBase, LNow, 6) and
+    not PaintedDead(LBase, LNow, 4) and not PaintedDead(LBase, LNow, 8),
+    'an empty line inserted above the block: the block, one row down, stays '
+    + 'grey');
+  // Row 2 deleted: the block moves up one row.
+  LNow := SplitBaseLines('procedure P;'#10'{$IFDEF NEVER}'#10 +
+    '  if A then begin'#10'  end;'#10'{$ENDIF}'#10'  if B then begin'#10'end;');
+  Check(PaintedDead(LBase, LNow, 3) and PaintedDead(LBase, LNow, 4) and
+    not PaintedDead(LBase, LNow, 6),
+    'a line deleted above the block: the block, one row up, stays grey');
+  // The {$IFDEF} line deleted: what was dead is live now.
+  LNow := SplitBaseLines('procedure P;'#10'begin'#10 +
+    '  if A then begin'#10'  end;'#10'{$ENDIF}'#10'  if B then begin'#10'end;');
+  Check(not PaintedDead(LBase, LNow, 3) and not PaintedDead(LBase, LNow, 4),
+    'the directive line deleted: the lines it ruled are not grey');
+  // A directive typed above the block: the rest of the pass carries none.
+  LNow := SplitBaseLines('procedure P;'#10'{$IFDEF X} begin'#10 +
+    '{$IFDEF NEVER}'#10'  if A then begin'#10'  end;'#10'{$ENDIF}'#10 +
+    '  if B then begin'#10'end;');
+  Check(not PaintedDead(LBase, LNow, 4) and not PaintedDead(LBase, LNow, 5),
+    'a directive written on an edited line above: no grey below it');
+  // The dead block copied below itself: the copy is live code.
+  LNow := SplitBaseLines('procedure P;'#10'begin'#10'{$IFDEF NEVER}'#10 +
+    '  if A then begin'#10'  end;'#10'{$ENDIF}'#10'  if B then begin'#10 +
+    '  if A then begin'#10'  end;'#10'end;');
+  Check(PaintedDead(LBase, LNow, 4) and PaintedDead(LBase, LNow, 5) and
+    not PaintedDead(LBase, LNow, 8) and not PaintedDead(LBase, LNow, 9),
+    'the dead lines copied below the block: the copies are not grey');
+  // ... and above it, before the {$IFDEF}.
+  LNow := SplitBaseLines('procedure P;'#10'begin'#10 +
+    '  if A then begin'#10'  end;'#10'{$IFDEF NEVER}'#10 +
+    '  if A then begin'#10'  end;'#10'{$ENDIF}'#10'  if B then begin'#10'end;');
+  Check(not PaintedDead(LBase, LNow, 3) and not PaintedDead(LBase, LNow, 4),
+    'the dead lines copied above the block: the copies are not grey');
+  // A pass of one line, the text untouched: in place, grey.
+  Check(PaintedDeadIn(LBase, [4, 5], LBase, 5, 5),
+    'a pass of the one dead line, nothing edited: grey');
+  // A pass that starts below an insert it never saw: it cannot tell a moved
+  // line from a copy, so it carries none (until the answer).
+  LNow := SplitBaseLines('procedure P;'#10'begin'#10'  X;'#10 +
+    '{$IFDEF NEVER}'#10'  if A then begin'#10'  end;'#10'{$ENDIF}'#10 +
+    '  if B then begin'#10'end;');
+  Check(not PaintedDeadIn(LBase, [4, 5], LNow, 6, 5) and
+    PaintedDeadIn(LBase, [4, 5], LNow, 6, 1),
+    'a pass that starts below an unseen insert carries no grey; one from '
+    + 'the top does');
 end;
 
 // ---------------------------------------------------------------------------
@@ -444,14 +503,26 @@ begin
   // dcc: `// {$IFDEF DEBUG}` is a comment to the end of the line; a string
   // literal is a string; `{ ... {$IFDEF X} }` is ONE comment that began at
   // the first brace (a directive is a comment whose first character is $).
-  KnownLie(not NameAt('  X; // {$IFDEF DEBUG}', 'DEBUG'),
+  Check(not NameAt('  X; // {$IFDEF DEBUG}', 'DEBUG'),
     'a directive written after // is a comment, its symbol no link');
-  KnownLie(not NameAt('  S := ''{$IFDEF DEBUG}'';', 'DEBUG'),
+  Check(not NameAt('  S := ''{$IFDEF DEBUG}'';', 'DEBUG'),
     'a directive written in a string literal is text, its symbol no link');
-  KnownLie(not NameAt('  { old: {$IFDEF DEBUG} }', 'DEBUG'),
+  Check(not NameAt('  { old: {$IFDEF DEBUG} }', 'DEBUG'),
     'a directive inside a brace comment is comment text, its symbol no link');
-  KnownLie(not NameAt('{$IF Mode = ''Fast''}', 'Fast'),
+  Check(not NameAt('{$IF Mode = ''Fast''}', 'Fast'),
     'a word of a string literal in an $IF expression is no name');
+  Check(not NameAt('  (* old: {$IFDEF DEBUG} *)', 'DEBUG'),
+    'a directive inside a (* *) comment is comment text');
+  Check(NameAt('  S := ''it''''s''; {$IFDEF DEBUG}', 'DEBUG'),
+    'a directive after a string with a doubled quote is one');
+  Check(NameAt('  { note } {$IFDEF DEBUG}', 'DEBUG'),
+    'a directive after a closed brace comment is one');
+  Check(NameAt('  (* note *) {$DEFINE FAST}', 'FAST'),
+    'a directive after a closed (* *) comment is one');
+  Check(NameAt('{$IF (Mode = ''Fast'') and Defined(DEBUG)}', 'DEBUG'),
+    'a name after a quoted value in an $IF expression is still one');
+  Check(NameAt('{$IF Mode = ''x''}', 'Mode'),
+    'the name compared with a quoted value is one');
 end;
 
 // ---------------------------------------------------------------------------
@@ -529,8 +600,20 @@ begin
   Writeln('FormatText: where the caret lands');
   // The editor's caret stood between `BE` and `GIN`. The word is the same
   // word, the same length; the caret belongs where it was.
-  KnownLie(MapOffsetThroughEdits(2, LBytes) = 2,
+  Check(MapOffsetThroughEdits(2, LBytes) = 2,
     'a caret inside a word whose case changes stays between the same letters');
+  Check(MapOffsetThroughEdits(4, LBytes) = 4,
+    'and before its last letter');
+  LBuf := UTF8String('A;  B;');
+  Check(FormatByteEdits(LBuf, [Edit(0, 2, 0, 4, #13#10)], LBytes, LError) and
+    (MapOffsetThroughEdits(3, LBytes) = 4),
+    'two blanks re-laid as a line break of the same length: the caret goes '
+    + 'past it, not between CR and LF');
+  LBuf := UTF8String('X := 1;  BEGIN');
+  Check(FormatByteEdits(LBuf, [Edit(0, 7, 0, 9, ' '), Edit(0, 9, 0, 14,
+    'begin')], LBytes, LError) and (MapOffsetThroughEdits(11, LBytes) = 10),
+    'a re-cased word after a squeezed gap: shifted by the gap, then kept '
+    + 'between the same letters');
 end;
 
 // ---------------------------------------------------------------------------
@@ -608,8 +691,14 @@ begin
     '"rows":[[0,0,0,"T\' + 'u0416","a\tb\nc\/d",0,0,0,0,0,1,1]]}', 'P', LError);
   Check((Length(LRows) = 1) and (LRows[0].Name = 'T' + cZhe) and
     (LRows[0].Detail = 'a'#9'b'#10'c/d') and (LRows[0].Key = 't' +
-    LowerCase(cZhe)), 'a \u escape, \t, \n and \/ ; the key keeps a '
-    + 'non-ASCII letter as LowerCase leaves it (' + LError + ')');
+    #$0436), 'a \u escape, \t, \n and \/ ; the key keeps a '
+    + 'non-ASCII letter folded (' + LError + ')');
+  Check((FoldLower('TFoo' + cZhe) = 'tfoo' + #$0436) and
+    (FoldUpper('tfoo' + #$0436) = 'TFOO' + cZhe) and
+    (FoldLower('ABC') = 'abc') and (FoldUpper('') = ''),
+    'FoldLower / FoldUpper: ASCII and Cyrillic alike, the length kept');
+  Check(Pos(FoldUpper(#$0436 + 'uk'), FoldUpper('T' + cZhe + 'uk')) = 2,
+    'the completion filter: a Cyrillic name typed in the other case matches');
 end;
 
 // ---------------------------------------------------------------------------

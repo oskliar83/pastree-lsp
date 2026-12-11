@@ -212,14 +212,15 @@ procedure ClassCompleteKeyProc(const AContext: IOTAKeyContext;
 procedure RunClassComplete(const AView: IOTAEditView;
   const AFileName: string);
 var
-  LLenAtRequest, LRow, LCol: Integer;
+  LRow, LCol: Integer;
   LPos: IOTAEditPosition;
+  LAtRequest: TBufferSnapshot;
 begin
-  // THE SNAPSHOT THIS ANSWER WILL DESCRIBE, measured now - see the gate in the
-  // callback and BufferByteLength for why one integer is the right measure.
+  // THE SNAPSHOT THIS ANSWER WILL DESCRIBE, taken now - see the gate in the
+  // callback and TakeBufferSnapshot for why the bytes are the measure.
   // Measured HERE rather than before the sync step: if the sync rewrote a
   // header, the buffer it left behind is the one this answer describes.
-  LLenAtRequest := BufferByteLength(AView);
+  LAtRequest := TakeBufferSnapshot(AView);
   // The caret NOW - after the sync step, which may have moved it onto the
   // other half of the routine it was in. Same routine, same type, so the
   // scope the server derives from it is the one the user pressed the key in.
@@ -234,6 +235,8 @@ begin
   LspClassComplete(AFileName, LRow, LCol,
     procedure(ASuccess: Boolean; const AAnswer: TLspClassComplete;
       const AError: string)
+    var
+      LNowView: IOTAEditView;
     begin
       if not GAlive then
         Exit;
@@ -266,13 +269,28 @@ begin
         Said out loud rather than dropped silently: a keystroke that does
         nothing reads as broken, which is the rule the empty-answer case above
         already follows. }
-      if (LLenAtRequest < 0) or (BufferByteLength(AView) <> LLenAtRequest) then
+      { Looked up again, not the view the request was made with: that one may
+        have been closed while the server answered (LiveViewOf). }
+      LNowView := LiveViewOf(AFileName);
+      if not Assigned(LNowView) then
+      begin
+        LogDiagnostic('class completion: ' + ExtractFileName(AFileName) + ' was closed '
+          + 'while the server was answering - nothing was written.');
+        Exit;
+      end;
+      if LNowView.Buffer.IsReadOnly then
+      begin
+        LogDiagnostic('class completion: ' + ExtractFileName(AFileName) + ' is read-only'
+          + ' - nothing was written.');
+        Exit;
+      end;
+      if not BufferUnchanged(LNowView, LAtRequest) then
       begin
         LogDiagnostic('class completion: the buffer changed while the server'
           + ' was answering - nothing was inserted. Press Ctrl+Shift+C again.');
         Exit;
       end;
-      ApplyClassComplete(AView, AAnswer, LRow, LCol);
+      ApplyClassComplete(LNowView, AAnswer, LRow, LCol);
       LogTrace('class completion: implemented ' + AAnswer.Names);
     end);
 end;

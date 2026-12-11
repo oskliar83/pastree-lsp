@@ -180,6 +180,7 @@ uses
   PasTreeIdePlugin.DcuNames,
   PasTreeIdePlugin.DcuSource,
   PasTreeIdePlugin.DirectiveText,   // DottedHeadBefore
+  PasTreeIdePlugin.OutlineRows,     // FoldUpper
   PasTreeIdePlugin.ResultRows,   // PaintSyntaxTextTyped, EditorSyntaxColor
   PasTreeIdePlugin.OptionSets,   // the InsightManager reads and writes
   // IInternalSupportErrorInsight, and the switch of the native Error Insight
@@ -962,7 +963,7 @@ begin
       end));
   SetLength(FUpper, Length(FAll));
   for LIdx := 0 to High(FAll) do
-    FUpper[LIdx] := UpperCase(FAll[LIdx].ItemLabel);
+    FUpper[LIdx] := FoldUpper(FAll[LIdx].ItemLabel);
   Rebuild('');
 end;
 
@@ -1119,7 +1120,7 @@ begin
     end;
     Exit;
   end;
-  LNeedle := UpperCase(AFilter);
+  LNeedle := FoldUpper(AFilter);
   for LTier := 0 to 3 do
   begin
     SetLength(LTiers[LTier], Length(FAll));
@@ -3022,7 +3023,7 @@ begin
   LMatch := 0;
   if Assigned(FShownObj) and (FShownObj.Filter <> '') and
      FShownObj.Options.Underline then
-    LMatch := Pos(UpperCase(FShownObj.Filter), UpperCase(LName));
+    LMatch := Pos(FoldUpper(FShownObj.Filter), FoldUpper(LName));
   if LMatch > 0 then
   begin
     LRun := Copy(LName, 1, LMatch - 1);
