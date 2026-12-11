@@ -1521,7 +1521,8 @@ begin
   begin
     LJson := GDiagnostics[LKey];
     Writeln('  -- ' + LJson);
-    Check(LJson.Contains('"F1027"'), 'and carries the F1027');
+    // F2613 since PasTree 0.249: dcc says F1027 of System alone.
+    Check(LJson.Contains('"F2613"'), 'and carries the F2613');
     Check(LJson.Contains(Format(
       '"start":{"line":%d,"character":%d}', [LLine, LChar])),
       'which starts at the segment after the dot');
@@ -6285,6 +6286,28 @@ begin
       ' read it'), 'opening the re-read unit schedules nothing');
     Check(CountOf(ReadLogFile(LLog), 'analysis done: full rebuild') = LRebuilds,
       'no rebuild on opening it');
+
+    // THE OPEN UNIT REWRITTEN, THEN RELOADED BY THE EDITOR (0.96.3): the
+    // write is known first - the watcher's report, or the client's here,
+    // whichever lands first; the other is a repeat - and the reloaded text
+    // arrives after it. The document then matches its file again, exactly as
+    // it did when the analysis ran, and the rebuild used to be dropped as
+    // "the analyzed inputs did not change" over a text never analyzed. One
+    // more line above the declaration; an incremental run, no full rebuild.
+    LIncr := CountOf(ReadLogFile(LLog), 'scheduled rebuild dropped');
+    LText := 'unit DUnit;'#13#10'interface'#13#10 +
+      '// one'#13#10'// two'#13#10'// three'#13#10'// four'#13#10 +
+      'procedure DFoo;'#13#10'implementation'#13#10 +
+      'procedure DFoo; begin end;'#13#10'end.'#13#10;
+    TFile.WriteAllText(LUnit, LText);
+    SendDidChangeWatched(LUnit);
+    SendDidChange(LUnit, LText);
+    Check(DefinitionLine = 9,
+      'open and reloaded: definition follows the implementation down to line 10');
+    Check(CountOf(ReadLogFile(LLog), 'scheduled rebuild dropped') = LIncr,
+      'open and reloaded: the rebuild was not dropped');
+    Check(CountOf(ReadLogFile(LLog), 'analysis done: full rebuild') = LRebuilds,
+      'open and reloaded: no full rebuild');
   finally
     GClient := LSaved;
     LOwn.Free;

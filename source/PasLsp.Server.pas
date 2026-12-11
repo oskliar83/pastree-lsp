@@ -605,6 +605,7 @@ type
     function OverlaySignature: string;
     function OverlayParts(AAll: Boolean = False): TArray<string>;
     procedure CommitBuiltParts;
+    procedure NoteAnalyzedText(const APath, AText: string);
     function AffectsAnalysis(const APath: string): Boolean;
     function IncludersOf(const APath: string; out AFirst: string): Integer;
     function IncluderMids(const APath: string): TArray<Integer>;
@@ -2577,6 +2578,13 @@ begin
   Result := Copy(APart, 1, Pos('|', APart) - 1);
 end;
 
+// One part: a document's path, lower-cased, and its text by length and hash.
+function OverlayPart(const APath, AText: string): string;
+begin
+  Result := Format('%s|%d|%.8x', [LowerCase(APath), Length(AText),
+    THashFNV1a32.GetHashValue(AText)]);
+end;
+
 function TLspServer.OverlayParts(AAll: Boolean): TArray<string>;
 var
   LDoc: TLspDocument;
@@ -2597,8 +2605,7 @@ begin
     LParts.Sorted := True;   // dictionary order is not stable; this is
     for LDoc in FDocs.All do
       if LDoc.Differs and (AAll or AffectsAnalysis(LDoc.Path)) then
-        LParts.Add(Format('%s|%d|%.8x', [LowerCase(LDoc.Path),
-          Length(LDoc.Text), THashFNV1a32.GetHashValue(LDoc.Text)]));
+        LParts.Add(OverlayPart(LDoc.Path, LDoc.Text));
     Result := LParts.ToStringArray;
   finally
     LParts.Free;
@@ -2608,6 +2615,58 @@ end;
 function TLspServer.OverlaySignature: string;
 begin
   Result := string.Join(',', OverlayParts);
+end;
+
+{ THE FILE OF AN OPEN DOCUMENT WAS REWRITTEN while the document matched it
+  (0.96.3). The parts list only documents that differ from their file, so "not
+  listed" means "analyzed as the file was" - and the file has just stopped
+  being that. Left alone, the lists lie from here on: the editor reloads the
+  file, its didChange brings the new text, the document matches its (new) file
+  again, the signature is the one the analysis was built from, and
+  FlushPending drops the rebuild - "scheduled rebuild dropped: the analyzed
+  inputs did not change" over a text the analysis never saw. Every diagnostic
+  and answer of that unit then stayed as before the reload until the next
+  keystroke in it (2026-12-03: a unit rewritten outside the IDE, and the IDE's
+  own Rename, which saves and reverts). It needed the server's disk watch to
+  tell of the write BEFORE the editor's reload did, which since 0.95.0 it
+  nearly always does.
+
+  So the text the analysis holds - ATEXT, the document's text and its file's
+  until now - is written into the lists as a part of its own: the built ones,
+  and the started ones of a run in flight, which was handed that text. The
+  document, now differing from its file, is listed with the same part, so
+  nothing reads as changed yet; the reload then reads as that part
+  disappearing - one changed document, the module run. A list that names the
+  path already is left alone: the analysis holds what that part says. }
+procedure TLspServer.NoteAnalyzedText(const APath, AText: string);
+
+  procedure AddTo(var AParts: TArray<string>);
+  var
+    LPart, LPath: string;
+    LIdx: Integer;
+  begin
+    LPart := OverlayPart(APath, AText);
+    LPath := PartPath(LPart);
+    for LIdx := 0 to High(AParts) do
+      if PartPath(AParts[LIdx]) = LPath then
+        Exit;
+    // In the order OverlayParts sorts by - ChangedDocs walks the two in step.
+    LIdx := 0;
+    while (LIdx <= High(AParts)) and (CompareStr(AParts[LIdx], LPart) < 0) do
+      Inc(LIdx);
+    Insert(LPart, AParts, LIdx);
+  end;
+
+begin
+  if FSession <> nil then
+    AddTo(FStartedParts);
+  // With the project lent to a module run there is no closure to cut by:
+  // CommitBuiltParts cuts the started parts when the run lands.
+  if (FProject <> nil) and AffectsAnalysis(APath) then
+  begin
+    AddTo(FBuiltParts);
+    FBuiltSignature := string.Join(',', FBuiltParts);
+  end;
 end;
 
 { What the finished analysis was built from, cut against the closure IT
@@ -10835,6 +10894,10 @@ begin
       end;
       if FileMatches(LPath, LDoc.Text, LDisk) then
         LDisk := LDoc.Text;   // see FileMatches: a decode difference is not an edit
+      // The file moved under a document that matched it: the analysis holds
+      // the OLD text for it, which the signature said by leaving it out.
+      if not LDoc.Differs and (LDisk <> LDoc.DiskText) then
+        NoteAnalyzedText(LDoc.Path, LDoc.DiskText);
       FDocs.SetDiskText(LPath, LDisk);
       LogDetail(ASource + ': ' + TPath.GetFileName(LPath) +
         ' changed on disk but is open here - overlay still wins');

@@ -226,6 +226,9 @@ const
   // GetIDString - and the value the environment option InsightManager is
   // given to select this manager (ApplyInsightManagerChoice).
   cOurManagerId = 'PasTreeIdePlugin.CodeInsight';
+  // The Code Insight option set this manager shares - DelphiLSP's, see
+  // GetOptionSetName.
+  cDelphiLspOptionSet = 'Borland.EditOptions.Borland.CodeInsight.LSP.Pascal';
 
 var
   // The teardown guard for async closures. A completion callback captures
@@ -2375,24 +2378,34 @@ end;
 function TPasCodeInsightManager.GetOptionSetName: string;
 begin
   { The Code Insight options are stored PER OPTION SET, and the set name is
-    the registry subkey: under <BaseRegistryKey>\Code Insight the IDE keeps
-    `Borland.EditOptions.Pascal` (the classic Pascal provider) and
+    the registry subkey, verbatim: under <BaseRegistryKey>\Code Insight the
+    IDE keeps `Borland.EditOptions.Pascal` (the classic Pascal provider) and
     `Borland.EditOptions.Borland.CodeInsight.LSP.Pascal` (DelphiLSP), each
-    holding `Help Insight`, `Auto Invoke`, `CodeCompleteAutoParens`,
-    `Declaration Information` and the rest. Returning '' - which this did
-    until 2026-08-23 - means our provider has NO set, so every one of those
-    settings reads as its bare default for us, whatever the user ticked.
-    That is the first suspect for a feature that "should work because the
-    method exists": the method is called, the option behind it is off.
+    holding `ToolTip Watches`, `Help Insight`, `Auto Invoke`,
+    `CodeCompleteAutoParens`, `Declaration Information` and the rest.
+    Returning '' - which this did until 2026-08-23 - means our provider has
+    NO set, so every one of those settings reads as its bare default for us,
+    whatever the user ticked. That is the first suspect for a feature that
+    "should work because the method exists": the method is called, the
+    option behind it is off.
 
-    We name the CLASSIC Pascal set deliberately, rather than inventing one:
-    the whole point of this provider is to behave like the native one
-    (user, 2026-08-21: "один в один"), and a set of our own would start with
-    every box unticked and would have to be configured twice. The cost is
-    that changes made on our page land in the shared set - acceptable while
-    the two providers mean the same thing by each option, and the line to
-    revisit if they ever do not. }
-  Result := 'Borland.EditOptions.Pascal';
+    We name DELPHILSP'S set, rather than inventing one: the whole point of
+    this provider is to behave like the native one (user, 2026-08-21: "один
+    в один"), and DelphiLSP is the provider the user had before selecting
+    us, so its set is the one whose boxes they have actually ticked. Until
+    0.96.3 this named the classic Pascal set - a set nobody on a current
+    IDE has ever opened (RAD Studio 11 and 12 do not even have its key until
+    something names it). Selecting PasTree then swapped every box on the
+    Code Insight page for that set's, silently: on 2026-11-30 its `ToolTip
+    Watches` was off, and the debugger's evaluation tooltips - which are the
+    IDE's own, gated by that one field (EditorControl's ShowDebuggerToolTips)
+    - were gone for as long as PasTree was the provider. The cost is that
+    changes made on our page land in DelphiLSP's set - which is the point:
+    switching providers must not change what is ticked. DelphiLSP's own
+    fields in the set (CodeInsightLSPGenerate, LSP Behavior, ...) are
+    neither read nor written here. The name is DelphiLSP's GetOptionSetName,
+    'Borland.EditOptions.' + its IDString - the same on 22.0, 23.0 and 37.0. }
+  Result := cDelphiLspOptionSet;
 end;
 
 { ------------------------------ async half ------------------------------ }

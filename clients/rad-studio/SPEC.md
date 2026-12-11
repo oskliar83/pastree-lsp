@@ -778,6 +778,22 @@ property set), whose current key follows the editor's set
 have no field naming the set and no part in the gate; that switch is left as
 it was.
 
+**Which Code Insight set PasTree names (0.96.3).** `GetOptionSetName` is the
+registry subkey verbatim; DelphiLSP's is `'Borland.EditOptions.'` + its
+IDString (read off `TLSPKibitzManager.GetOptionSetName`, the same key on
+22.0, 23.0 and 37.0). The PasTree manager returns that same name. Until
+0.96.3 it returned `Borland.EditOptions.Pascal`, the classic provider's set,
+so selecting PasTree swapped every box of the Code Insight page for a set the
+user had never opened. What that cost on 2026-11-30: the debugger's evaluation
+tooltips. They are the IDE's own - `TEditEventHandler.FormHintShow` in coreide
+evaluates the token under the pointer with no Code Insight manager involved -
+and their only option gate is `ToolTipWatches` ("Tooltip expression
+evaluation") of the CURRENT Code Insight set (`ShowDebuggerToolTips`: that
+field, a process, and a stopped / fault / exception state). The classic set
+had it off, DelphiLSP's had it on. Nothing in the package writes that field.
+An Error Insight mark under the pointer still wins over the evaluation
+(`CheckLineMarks` runs first), which is the IDE's order, not ours.
+
 ## The navigation toolbar - read 2026-11-03
 
 The two comboboxes above the editor in RAD Studio 12 and 13 ("Search for a
@@ -1140,9 +1156,10 @@ minimap and `IOTAEditLineTracker` - built in 0.80.0.
      `Borland.EditOptions.Borland.CodeInsight.LSP.Pascal`, each with a
      `Help Insight` flag (True in both here). `GetOptionSetName` returned
      `''` until 2026-08-23, so OUR provider had no set at all and every such
-     option read as a bare default. It now names the classic Pascal set, so
-     the user's own Code Insight settings apply to us - including whatever
-     `Help Insight` gates.
+     option read as a bare default. It then named the classic Pascal set,
+     and since 0.96.3 DelphiLSP's (see "Which Code Insight set PasTree
+     names"), so the user's own Code Insight settings apply to us -
+     including whatever `Help Insight` gates.
    - **`IOTAHelpInsight` - ANSWERED, negative (2026-08-23).** The readout
      says `absent on module <the open .pas>`, so the interface the editor's
      Help Insight window is fed from is not on the module at all and there is

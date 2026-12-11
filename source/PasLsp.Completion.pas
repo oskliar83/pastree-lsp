@@ -2208,6 +2208,34 @@ begin
   end;
 end;
 
+// The parse diagnostics that mean the TREE is a guess - what the two code
+// generators below refuse on. Since PasTree 0.249.10 the parser also says
+// dcc's E2128 for a typed property with neither `read` nor `write`
+// (`property Count: Integer;` - "INDEX, READ or WRITE clause expected, but
+// ';' found"). That is a rule about a declaration the parser read whole, up
+// to its own `;`, and it is the very declaration class completion exists to
+// finish: counted as a broken parse, it turned every Complete Class over a
+// bare property into a refusal (0.96.3, found by LspClientSmoke on the first
+// build against 0.255.16). Only that shape is let through - the same code
+// before any other token (`stored`, a stray identifier) is a declaration the
+// parser did have to recover from.
+function TreeBreakingDiags(
+  const ADiags: TArray<TPasParseDiag>): TArray<TPasParseDiag>;
+var
+  LIdx, LCount: Integer;
+begin
+  SetLength(Result, Length(ADiags));
+  LCount := 0;
+  for LIdx := 0 to High(ADiags) do
+    if not ((ADiags[LIdx].Code = 'E2128') and
+       ADiags[LIdx].Msg.EndsWith('but '';'' found')) then
+    begin
+      Result[LCount] := ADiags[LIdx];
+      Inc(LCount);
+    end;
+  SetLength(Result, LCount);
+end;
+
 function TLspCompletionEngine.ClassCompleteAt(const AFileName, AText: string;
   APasLine, APasCol: Integer; AProject: TPasSemaProject;
   AProjectMid: Integer; ABodyOrder: TLspBodyOrder): TLspClassCompleteAnswer;
@@ -2228,6 +2256,7 @@ begin
   // in another unit.
   LPre := FPreprocessor.ProcessText(AFileName, AText);
   LTree := TPasParser.ParseFile(LPre, LDiags);
+  LDiags := TreeBreakingDiags(LDiags);
   { A BROKEN PARSE GENERATES NOTHING - except for the one break this feature
     repairs itself, a missing semicolon.
 
@@ -2270,6 +2299,7 @@ begin
     LRepairs := LRepairs + [LEdit];
     LPre := FPreprocessor.ProcessText(AFileName, LFixed);
     LTree := TPasParser.ParseFile(LPre, LDiags);
+    LDiags := TreeBreakingDiags(LDiags);
   end;
   if Length(LDiags) > 0 then
   begin
@@ -2379,6 +2409,9 @@ var
 begin
   LPre := FPreprocessor.ProcessText(AFileName, AText);
   LTree := TPasParser.ParseFile(LPre, LDiags);
+  // A bare property elsewhere in the unit is no broken parse - see
+  // TreeBreakingDiags.
+  LDiags := TreeBreakingDiags(LDiags);
   { NO SEMICOLON REPAIR, unlike class completion, and no tolerance for a
     broken parse either. The two features fail differently: class completion
     ADDS code and can be talked into adding it in the wrong place, which the
