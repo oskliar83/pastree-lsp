@@ -114,11 +114,11 @@ var
   GNotifierIndex: Integer = -1;
   GDiagListener: Integer = 0;   // LspAddDiagnosticsChangedListener handle
   // ONE PAINT PASS's state for PasTreeIdePlugin.TokenShift: the editor it
-  // is for, the row offset of the last line matched, and the one line
+  // is for, TokenShift's pass record (TShiftPass), and the one line
   // matched last - a line arrives as several runs in a row, and its text
   // does not change within a pass. Reset by BeginPaint.
   GPassEditor: TWinControl;
-  GPassHint: Integer;
+  GPass: TShiftPass;
   GLineRow: Integer;
   GLineBase: Pointer;   // the base lines' array it was matched against
   GLineText: string;
@@ -208,7 +208,7 @@ var
 begin
   // A new pass: TokenShift's state starts over (see GPassEditor).
   GPassEditor := AEditor;
-  GPassHint := 0;
+  GPass := Default(TShiftPass);
   GLineRow := 0;
   if (AEditor = nil) or
      not Supports(BorlandIDEServices, INTACodeEditorServices, LServices) then
@@ -228,7 +228,7 @@ begin
   begin
     // Painted without a BeginPaint of its own that we saw: its own pass.
     GPassEditor := AContext.EditControl;
-    GPassHint := 0;
+    GPass := Default(TShiftPass);
     GLineRow := 0;
   end;
   if (ARow = GLineRow) and (Pointer(ABase) = GLineBase) then
@@ -240,10 +240,11 @@ begin
   Result := Default(TLineShift);
   Result.BaseRow := ARow;
   Result.Same := True;
+  Result.SpanSafe := True;
   if (ABase <> nil) and Assigned(ALine) then
   begin
     AText := ALine.Text;
-    Result := ShiftForLine(ABase, ARow, AText, GPassHint);
+    Result := ShiftForLine(ABase, ARow, AText, GPass);
   end;
   GLineRow := ARow;
   GLineBase := Pointer(ABase);

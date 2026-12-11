@@ -279,6 +279,7 @@ uses
   Vcl.Themes,
   ToolsAPI,
   ToolsAPI.Editor,
+  PasTreeIdePlugin.OutlineRows,   // FoldLower
   PasTreeIdePlugin.ResultRows,
   PasTreeIdePlugin.Settings,
   PasTreeIdePlugin.Timing;
@@ -381,7 +382,7 @@ begin
     Result[LCount] := LRow;
     Inc(LCount);
   end;
-  LFilter := LowerCase(LFilter);
+  LFilter := FoldLower(LFilter);
   for LIdx := 0 to High(AEntries) do
   begin
     if DeclKind(AEntries[LIdx], LKind) then

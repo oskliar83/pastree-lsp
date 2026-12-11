@@ -376,8 +376,12 @@ The grey is the line's own background moved halfway toward black (or toward
 white on a dark background), so it reads on both themes, the current-line
 band and a breakpoint line. It rides the same semantic tokens as the type
 colouring - the server sends a skipped region as `comment` tokens - so it
-arrives and refreshes with them; typing inside a dead line keeps it grey
-until the next answer. A checkbox on the Highlighting tab, on by default.
+arrives and refreshes with them. Between an edit and the next answer the grey
+stays only on lines that are provably the dead lines it was computed for -
+unchanged, in their order, with no directive written or removed between them
+and the last such line; an edited or a new line is not grey until the answer
+(since 0.96.5 - before it a live line typed near a dead block could go grey
+for that moment). A checkbox on the Highlighting tab, on by default.
 
 ### Live error squiggles
 

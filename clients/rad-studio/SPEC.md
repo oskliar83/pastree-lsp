@@ -596,6 +596,30 @@ and the painted underlines remain. Tested in the IDE (Alex, 2026-10-23,
 0.75.3): the marks, the Errors folder and the status-bar count show while
 PasTree is the provider.
 
+**Since 0.96.5** (the audit of 2026-12-11) three things the native marks did
+differently from the painted squiggle are the same: the rows are the live ones
+(`DiagnosticLines.LiveDiagnostics` - a publish converts what it can place, a
+tab switch converts again, so lines inserted above an error before the next
+publish no longer put the native mark back on the old row); a zero-width
+diagnostic is one cell wide in both; and a server that goes away - a crash, a
+kill, a restart, a session leaving the pool - takes its diagnostics with it:
+`TLspClient.OnGone` makes the session empty its cache and counts and tell
+every diagnostics listener each file it held, so the squiggles, the gutter,
+the native marks, the Errors folder and the status bar's `[N]` go with it
+instead of waiting for a new server's first publish. While the listeners are
+told, no request may start a server (`GForgetting`): the outline's listener
+asks for the file again, and that must not restart a server from inside a
+teardown or the dead connection's dispatch.
+
+The publish's `version` is NOT used to drop an answer older than the text
+last sent. The server publishes the version its analysis read, and it drops a
+scheduled rebuild whose inputs equal the last built ones without publishing
+(`PasLsp.Server`, "scheduled rebuild dropped"): type a character and undo it
+while an analysis runs, and the answer that arrives is for an older version
+but for exactly the text the editor holds, and no newer one follows. Dropping
+it would leave the diagnostics before it standing until the next real edit.
+Rows typed past are carried by the line tracker instead.
+
 ### The gutter mark's icons - read 2026-11-30
 
 The gutter mark (`PasTreeIdePlugin.ErrorPaint`) shows the icons the Structure
@@ -2085,7 +2109,9 @@ were weighed:
   of the `;` so it lands outside any `{$IFDEF}`, wrap at the Right Margin,
   a new clause after the section keyword, the file's own line break - need
   the tree. The client applies it through one undoable writer behind
-  Annotate's buffer-length gate.
+  the staleness gate every applier shares (the buffer's bytes as asked,
+  `TakeBufferSnapshot`; its length until 0.96.5), to the file's view looked
+  up again when the answer lands, and not to a read-only buffer.
 - **Covered** by `LspClientSmoke` section 5n, and tested in RAD Studio 13.1
   on the large project before the 0.54.0 commit (3,700 rows in the 32-bit
   IDE); row colours fixed for the dark theme in 0.55.1.

@@ -94,11 +94,24 @@ type
 function OutlineNameColumn(const ARow: TLspOutlineRow): string;
 
 /// <summary>
+/// S lower-cased / upper-cased for a case-blind match, a non-ASCII letter
+/// included - a Delphi identifier may hold one, and LowerCase/UpperCase fold
+/// A-Z alone, so a Cyrillic name typed in the other case matched nothing in
+/// the Go To filter or the completion filter (the audit of 2026-12-11). An
+/// all-ASCII text - nearly every name - takes LowerCase/UpperCase and no
+/// call into Windows: the Go To key is built for every row of a table.
+/// The length is kept, so positions in the folded text are positions in S.
+/// </summary>
+function FoldLower(const S: string): string;
+function FoldUpper(const S: string): string;
+
+/// <summary>
 /// Reads the server's table (the unit header) into rows, every row stamped
 /// with AProjectFile. AJson is the RESULT text of pastree/outline - 'null'
-/// (nothing analyzed, a file outside the closure) reads as an empty list. A
-/// malformed table raises EOutlineTable naming the offset; the overload
-/// without AError returns an empty list and the message instead.
+/// (nothing analyzed, a file outside the closure) reads as an empty list.
+/// Neither overload raises: a malformed table reads as an empty list, and
+/// the overload with AError puts the message there, naming the offset (the
+/// one without it drops the message).
 /// </summary>
 function ParseOutlineTable(const AJson, AProjectFile: string):
   TArray<TLspOutlineRow>; overload;
@@ -109,6 +122,32 @@ implementation
 
 uses
   PasTreeIdePlugin.LspClient;   // LspUriToPath
+
+function IsAscii(const S: string): Boolean;
+var
+  LIdx: Integer;
+begin
+  for LIdx := 1 to Length(S) do
+    if Ord(S[LIdx]) >= 128 then
+      Exit(False);
+  Result := True;
+end;
+
+function FoldLower(const S: string): string;
+begin
+  if IsAscii(S) then
+    Result := LowerCase(S)
+  else
+    Result := AnsiLowerCase(S);
+end;
+
+function FoldUpper(const S: string): string;
+begin
+  if IsAscii(S) then
+    Result := UpperCase(S)
+  else
+    Result := AnsiUpperCase(S);
+end;
 
 function OutlineNameColumn(const ARow: TLspOutlineRow): string;
 begin
@@ -482,7 +521,7 @@ var
         end;
       end;
       S.Expect(']');
-      LRow.Key := LowerCase(OutlineNameColumn(LRow));
+      LRow.Key := FoldLower(OutlineNameColumn(LRow));
       Result[LCount] := LRow;
       Inc(LCount);
       S.SkipWs;

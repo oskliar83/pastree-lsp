@@ -139,7 +139,8 @@ procedure ExecuteAnnotateArgs(const AView: IOTAEditView;
   const AGateScope: string);
 var
   LFileName: string;
-  LRow, LCol, LLenAtRequest: Integer;
+  LRow, LCol: Integer;
+  LAtRequest: TBufferSnapshot;
   LPos: IOTAEditPosition;
   LOptions: TLspAnnotateOptions;
 begin
@@ -159,7 +160,7 @@ begin
   // server refuses if it does not apply.
   if not ExecuteAnnotateArgsDialog(AGateScope <> 'all', LOptions) then
     Exit;
-  LLenAtRequest := BufferByteLength(AView);
+  LAtRequest := TakeBufferSnapshot(AView);
   LspLogDetail(Format('annotateArgs: asking %s(%d,%d) mode=%s byRef=%s '
     + 'multiline=%s', [ExtractFileName(LFileName), LRow, LCol, LOptions.Mode,
     BoolToStr(LOptions.MarkByRef, True),
@@ -172,6 +173,8 @@ begin
   LspAnnotateArgs(LFileName, LRow, LCol, LOptions,
     procedure(ASuccess: Boolean; const AAnswer: TLspAnnotateArgs;
       const AError: string)
+    var
+      LNowView: IOTAEditView;
     begin
       CloseWaitDialog;   // before anything else - see that unit's rules
       if not GAlive then
@@ -191,13 +194,28 @@ begin
       { The buffer must still be the one the server answered about: these
         insertions land at offsets computed from a snapshot, and a keystroke
         in between puts every name one character off. }
-      if (LLenAtRequest < 0) or (BufferByteLength(AView) <> LLenAtRequest) then
+      { Looked up again, not the view the request was made with: that one may
+        have been closed while the server answered (LiveViewOf). }
+      LNowView := LiveViewOf(LFileName);
+      if not Assigned(LNowView) then
+      begin
+        LogDiagnostic('Annotate arguments: ' + ExtractFileName(LFileName) + ' was closed '
+          + 'while the server was answering - nothing was written.');
+        Exit;
+      end;
+      if LNowView.Buffer.IsReadOnly then
+      begin
+        LogDiagnostic('Annotate arguments: ' + ExtractFileName(LFileName) + ' is read-only'
+          + ' - nothing was written.');
+        Exit;
+      end;
+      if not BufferUnchanged(LNowView, LAtRequest) then
       begin
         LogDiagnostic('Annotate arguments: the buffer changed while the '
           + 'server was answering - nothing was written. Try again.');
         Exit;
       end;
-      ApplyAnnotateEdits(AView, AAnswer);
+      ApplyAnnotateEdits(LNowView, AAnswer);
       LspLogDetail(Format('annotateArgs: %d edit(s) written for %s (%s)',
         [Length(AAnswer.Edits), AAnswer.Routine, AAnswer.Scope]));
     end);

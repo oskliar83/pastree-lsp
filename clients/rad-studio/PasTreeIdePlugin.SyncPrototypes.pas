@@ -163,7 +163,8 @@ procedure SyncPrototypesAtCaret(const AView: IOTAEditView;
   const AOnDone: TProc);
 var
   LFileName: string;
-  LRow, LCol, LLenAtRequest: Integer;
+  LRow, LCol: Integer;
+  LAtRequest: TBufferSnapshot;
   LPos: IOTAEditPosition;
 
 { AOnDone MUST RUN ON EVERY PATH - it is the second half of the user's
@@ -189,10 +190,12 @@ begin
   LCol := LPos.Column;
   LFileName := AView.Buffer.FileName;
   // The snapshot this answer will describe - see the gate in the callback.
-  LLenAtRequest := BufferByteLength(AView);
+  LAtRequest := TakeBufferSnapshot(AView);
   LspSyncPrototypes(LFileName, LRow, LCol,
     procedure(ASuccess: Boolean; const AAnswer: TLspSyncPrototypes;
       const AError: string)
+    var
+      LNowView: IOTAEditView;
     begin
       if not GAlive then
         Exit;   // the package is unloading; the chain dies with it
@@ -225,7 +228,26 @@ begin
         stale offset, these DELETE a range at one. A range resolved against a
         buffer the user has typed into since covers different characters than
         the header it was computed for. }
-      if (LLenAtRequest < 0) or (BufferByteLength(AView) <> LLenAtRequest) then
+      { Looked up again, not the view the request was made with: that one may
+        have been closed while the server answered (LiveViewOf). }
+      LNowView := LiveViewOf(LFileName);
+      if not Assigned(LNowView) then
+      begin
+        LogDiagnostic('sync prototypes: ' + ExtractFileName(LFileName) + ' was closed '
+          + 'while the server was answering - nothing was written.');
+        if Assigned(AOnDone) then
+          AOnDone;
+        Exit;
+      end;
+      if LNowView.Buffer.IsReadOnly then
+      begin
+        LogDiagnostic('sync prototypes: ' + ExtractFileName(LFileName) + ' is read-only'
+          + ' - nothing was written.');
+        if Assigned(AOnDone) then
+          AOnDone;
+        Exit;
+      end;
+      if not BufferUnchanged(LNowView, LAtRequest) then
       begin
         LogDiagnostic('sync prototypes: the buffer changed while the server '
           + 'was answering - nothing was rewritten. Press Ctrl+Shift+C again.');
@@ -233,7 +255,7 @@ begin
           AOnDone;
         Exit;
       end;
-      ApplySyncEdits(AView, AAnswer);
+      ApplySyncEdits(LNowView, AAnswer);
       LogTrace('sync prototypes: ' + AAnswer.Provider);
       if Assigned(AOnDone) then
         AOnDone;

@@ -195,7 +195,8 @@ procedure RequestBlockClose;
 var
   LView: IOTAEditView;
   LFileName: string;
-  LRow, LCol, LLenAtRequest: Integer;
+  LRow, LCol: Integer;
+  LAtRequest: TBufferSnapshot;
 begin
   if not GAlive or not BlockCompletionEnabled then
     Exit;
@@ -208,7 +209,7 @@ begin
   LRow := LView.Buffer.EditPosition.Row;
   LCol := LView.Buffer.EditPosition.Column;
   // The snapshot this answer will be measured against - see the gate below.
-  LLenAtRequest := BufferByteLength(LView);
+  LAtRequest := TakeBufferSnapshot(LView);
   LspOnTypeFormatting(LFileName, LRow, LCol,
     procedure(ASuccess: Boolean; const AEdits: TArray<TLspTextEdit>;
       const AError: string)
@@ -238,15 +239,15 @@ begin
         (a DeleteTo span), so it deletes or displaces what was just typed. The
         exact "typing on regardless" case the header called free.
 
-        So the length is checked as well: any insertion or deletion since the
-        request changes it, and nothing that leaves it equal can move a
-        column. }
+        So the buffer is compared as well, byte for byte (TakeBufferSnapshot;
+        until 0.96.5 its length, which a same-length change passed). And a
+        read-only buffer is left alone, as quietly. }
       LNowView := TopViewOf(LFileName);
       if not Assigned(LNowView) or
          (LNowView.Buffer.EditPosition.Row <> LRow) then
         Exit;
-      if (LLenAtRequest < 0) or
-         (BufferByteLength(LNowView) <> LLenAtRequest) then
+      if LNowView.Buffer.IsReadOnly or
+         not BufferUnchanged(LNowView, LAtRequest) then
         Exit;   // quietly, like every other declined Enter
       ApplyEdits(LNowView, AEdits);
     end);

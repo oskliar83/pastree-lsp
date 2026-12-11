@@ -10,8 +10,11 @@ unit PasTreeIdePlugin.DirectiveText;
   $IF / $ELSEIF expression - a Defined(X) argument, a constant like
   CompilerVersion, a Declared(X) argument - in brace and (*$...*) spelling
   alike. (Directives are spelled without braces in these comments: a brace
-  would end the comment.) One line at a time - a directive continued on the
-  next line is not seen.
+  would end the comment.) Only a directive the compiler would read as one:
+  not one written inside a string, after `//` or inside another comment, and
+  not a quoted word of an $IF expression. One line at a time - a directive
+  continued on the next line, or a comment opened on an earlier one, is not
+  seen.
 }
 
 interface
@@ -101,41 +104,91 @@ end;
 
 { The directive - brace-dollar or (*$...*) - whose body contains 1-based ACol.
   ABodyFrom is the index of the first character after `$`, ABodyTo the
-  index of the closing brace (or the * of *)), exclusive. }
+  index of the closing brace (or the * of *)), exclusive. The line is read as
+  the compiler reads it, left to right: a string literal, a `//` comment and
+  a comment whose first character is not `$` hold no directive, however
+  much one is written inside them (the audit of 2026-12-11: `DEBUG` after
+  `//`, in a string, in a brace comment was a link). A comment or a string
+  opened on an earlier line is not seen. }
 function DirectiveAround(const S: string; ACol: Integer;
   out ABodyFrom, ABodyTo: Integer): Boolean;
 var
   I, LClose: Integer;
-  LParen: Boolean;
 begin
   Result := False;
   I := 1;
-  while I < Length(S) do
+  while I <= Length(S) do
   begin
-    LParen := False;
-    if (S[I] = '{') and (S[I + 1] = '$') then
-      ABodyFrom := I + 2
-    else if (S[I] = '(') and (I + 2 <= Length(S)) and (S[I + 1] = '*')
-      and (S[I + 2] = '$') then
+    case S[I] of
+      '''':
+        begin
+          // A string; '' inside it closes and reopens it - the same walk.
+          LClose := I + 1;
+          while (LClose <= Length(S)) and (S[LClose] <> '''') do
+            Inc(LClose);
+          I := LClose + 1;
+          Continue;
+        end;
+      '/':
+        if (I < Length(S)) and (S[I + 1] = '/') then
+          Exit;   // the rest of the line is a comment
+      '{':
+        begin
+          LClose := Pos('}', S, I + 1);
+          if LClose = 0 then
+            Exit;   // unterminated on this line: nothing further can match
+          if (I < Length(S)) and (S[I + 1] = '$') then
+          begin
+            ABodyFrom := I + 2;
+            ABodyTo := LClose;
+            if (ACol >= ABodyFrom) and (ACol < ABodyTo) then
+              Exit(True);
+          end;
+          I := LClose + 1;
+          Continue;
+        end;
+      '(':
+        if (I < Length(S)) and (S[I + 1] = '*') then
+        begin
+          LClose := Pos('*)', S, I + 2);
+          if LClose = 0 then
+            Exit;
+          if (I + 2 <= Length(S)) and (S[I + 2] = '$') then
+          begin
+            ABodyFrom := I + 3;
+            ABodyTo := LClose;
+            if (ACol >= ABodyFrom) and (ACol < ABodyTo) then
+              Exit(True);
+          end;
+          I := LClose + 2;
+          Continue;
+        end;
+    end;
+    Inc(I);
+  end;
+end;
+
+{ Whether 1-based ACol of S lies inside a string literal that starts at or
+  after AFrom and before ATo - a quoted value in an `$IF` expression. }
+function InStringBetween(const S: string; AFrom, ATo, ACol: Integer): Boolean;
+var
+  I, LClose: Integer;
+begin
+  Result := False;
+  I := AFrom;
+  while I < ATo do
+  begin
+    if S[I] = '''' then
     begin
-      ABodyFrom := I + 3;
-      LParen := True;
-    end
-    else
-    begin
-      Inc(I);
+      LClose := I + 1;
+      while (LClose < ATo) and (S[LClose] <> '''') do
+        Inc(LClose);
+      if (ACol > I) and (ACol < LClose) then
+        Exit(True);
+      I := LClose + 1;
       Continue;
     end;
-    if LParen then
-      LClose := Pos('*)', S, ABodyFrom)
-    else
-      LClose := Pos('}', S, ABodyFrom);
-    if LClose = 0 then
-      Exit;   // unterminated on this line: nothing further can match
-    ABodyTo := LClose;
-    if (ACol >= ABodyFrom) and (ACol < ABodyTo) then
-      Exit(True);
-    I := LClose + 1;
+    Inc(I);
   end;
 end;
 
@@ -187,7 +240,8 @@ begin
     // and not a callee (Defined, Declared, SizeOf - a word followed by `(`).
     if not IdentRunAt(ALine, ACol, AFrom, ATo) then
       Exit;
-    if (AFrom <= LAfter) or (ATo > LBodyTo) then
+    if (AFrom <= LAfter) or (ATo > LBodyTo) or
+       InStringBetween(ALine, LAfter, LBodyTo, ACol) then
       Exit;
     LWord := UpperCase(Copy(ALine, AFrom, ATo - AFrom));
     if (LWord = 'AND') or (LWord = 'OR') or (LWord = 'NOT') or

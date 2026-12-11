@@ -45,7 +45,22 @@ unit PasTreeIdePlugin.NativeErrorInsight;
   COORDINATES as DelphiLSP fills them: Line 1-based, CharIndex 0-based, Stop
   exclusive and on the same line - our TLspDiagnostic (1-based columns,
   ColTo exclusive) minus one. The IDE draws a mark over Start.CharIndex ..
-  Stop.CharIndex on Start.Line and ignores Stop.Line.
+  Stop.CharIndex on Start.Line and ignores Stop.Line. A zero-width
+  diagnostic is one cell wide here as in the painted squiggle (ErrorPaint):
+  the two showed it differently until 0.96.5.
+
+  ROWS ARE THE LIVE ONES (PasTreeIdePlugin.DiagnosticLines), as the painted
+  squiggle and the hover read them: the publish's rows carried through the
+  lines typed since. Until 0.96.5 this unit kept the rows as published, so
+  lines inserted above an error and a tab switch before the next publish
+  put the native mark back on the old row while the squiggle stood on the
+  right one (the audit of 2026-12-11). A publish converts the rows it can
+  already place; a tab switch converts again, so the front buffer's marks
+  and the Structure View's Errors folder are where the lines are now.
+
+  A SERVER THAT GOES AWAY takes its errors with it: the session empties its
+  cache and tells the listeners per file (LspSession, ForgetServerState), and
+  the listener here then pushes nothing over the old marks.
 
   THE HOOK MAY RUN OFF THE MAIN THREAD (the editor parses in a thread of its
   own), so it reads only this unit's snapshot under a lock - never the
@@ -116,6 +131,7 @@ uses
   ToolsAPI,
   PasTreeIdePlugin.LspSession,
   PasTreeIdePlugin.LspDocuments,   // IsPascalSourceFile
+  PasTreeIdePlugin.DiagnosticLines, // LiveDiagnostics
   PasTreeIdePlugin.CodeInsight,    // PasTreeProviderSelected
   PasTreeIdePlugin.Settings;       // PasTreeErrorMaxSeverity
 
@@ -259,6 +275,8 @@ begin
     Result[LCount].Start.CharIndex := LDiag.ColFrom - 1;
     Result[LCount].Stop.Line := LDiag.Row;
     Result[LCount].Stop.CharIndex := LDiag.ColTo - 1;
+    if Result[LCount].Stop.CharIndex <= Result[LCount].Start.CharIndex then
+      Result[LCount].Stop.CharIndex := Result[LCount].Start.CharIndex + 1;
     Result[LCount].Severity := LDiag.Severity;
     Inc(LCount);
   end;
@@ -415,11 +433,14 @@ begin
 end;
 
 { The editor brought another view to the front: its errors, or none, into
-  the Structure View, which still holds the previous tab's. }
+  the Structure View, which still holds the previous tab's - converted again
+  from the live rows (the unit header), and the snapshot the pull hook reads
+  with them. }
 procedure ViewActivated(const AFileName: string);
 var
   LSnap: TSnapshot;
   LFound: Boolean;
+  LDiags: TArray<TLspDiagnostic>;
 begin
   if (GLock = nil) or not GActive or not IsPascalSourceFile(AFileName) then
     Exit;
@@ -428,6 +449,16 @@ begin
     LFound := GSnapshot.TryGetValue(LowerCase(AFileName), LSnap);
   finally
     GLock.Leave;
+  end;
+  if LFound and LiveDiagnostics(LSnap.Path, LDiags) then
+  begin
+    LSnap.Errors := ToOtaErrors(LDiags);
+    GLock.Enter;
+    try
+      GSnapshot.AddOrSetValue(LowerCase(AFileName), LSnap);
+    finally
+      GLock.Leave;
+    end;
   end;
   if LFound then
     Push(LSnap.Path, LSnap.Errors, True)
@@ -528,7 +559,7 @@ var
 begin
   if not IsPascalSourceFile(APath) then
     Exit;
-  if not LspTryGetDiagnostics(APath, LDiags) then
+  if not LiveDiagnostics(APath, LDiags) then
     LDiags := nil;
   LSnap.Path := APath;
   LSnap.Errors := ToOtaErrors(LDiags);
