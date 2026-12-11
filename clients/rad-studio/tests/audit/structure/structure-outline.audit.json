@@ -181,7 +181,7 @@
     {"id":"odd.body.generic-record-operator","method":"pastree/outline","file":"Struct.Odd.pas","params":{"scope":"module","usesItems":true},"order":["[8,10,16,\"Implicit\",\"(const A: T): TGenRec<T>\",2,1,0,-1,",",${line:GenOpImpl},16,[",",${line:GenOpImplEnd},5]]"]},
     {"id":"odd.body.nested-generic","method":"pastree/outline","file":"Struct.Odd.pas","params":{"scope":"module","usesItems":true},"order":["[8,6,15,\"Mix\",\"(const A: T; const B: U)\",2,1,0,-1,",",${line:MixImpl},11,[","[${line:MixImpl},1,${line:MixImplEnd},5]]"]},
     {"id":"odd.section.begin-as-initialization","method":"pastree/outline","file":"Struct.Odd.pas","params":{"scope":"module","usesItems":true},"order":["[1,14,0,\"\",\"\",3,0,0,-1,",",${line:OldInit},1,[],[${line:OldInit},1,"]},
-    {"id":"include-file.own-outline","method":"pastree/outline","file":"StructInc.inc","params":{"scope":"module","usesItems":true},"has":["\"IncRoutine\",\"(A: Integer): Integer\""],"xfail":"null: an include file opened in the editor has no outline at all (its routine is a row only in the outline of the unit that includes it)"},
+    {"id":"include-file.own-outline","method":"pastree/outline","file":"StructInc.inc","params":{"scope":"module","usesItems":true},"has":["\"IncRoutine\",\"(A: Integer): Integer\""]},
     {"id":"project.rows-carry-no-position","method":"pastree/outline","file":"StructApp.dpr","params":{"scope":"project"},"has":["\"scope\":\"project\"","[0,0,0,\"StructApp\",\"\",0,0,0,-1,0,0,0,[],[]]","\"StructUnit\",\"\",0,0,2,-1,0,0,0,[],[]]"],"hasNot":[",1,6,[","\"LVar\""]},
     {"id":"project.dead-code.not-listed","method":"pastree/outline","file":"StructApp.dpr","params":{"scope":"project"},"hasNot":["\"DeadRoutine\"","\"CIncDead\"","\"C3a\""]},
     {"id":"project.include-declarations-listed","method":"pastree/outline","file":"StructApp.dpr","params":{"scope":"project"},"has":["\"IncRoutine\",\": Integer\",2,0,2,","\"CIncLive\""]},
@@ -203,6 +203,12 @@
     {"id":"target.module-row","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"module","unitId":2,"sym":-1,"node":0},"view":"locations","has":["StructUnit.pas:1:6"]},
     {"id":"target.include-row","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"include","unitId":2,"sym":-1,"node":0},"view":"locations","has":["StructUnit.pas:${line:IncDirective}:"]},
     {"id":"target.unknown-unit-is-null","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"routine","unitId":9999,"sym":1,"node":1},"view":"locations","has":["(null)"]},
+    {"id":"target.sym-past-the-end-is-null","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"routine","unitId":2,"sym":999999,"node":1},"view":"locations","has":["(null)"]},
+    {"id":"target.sym-mid-range-past-the-end-is-null","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"routine","unitId":2,"sym":5000,"node":383},"view":"locations","has":["(null)"]},
+    {"id":"target.negative-sym-is-null","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"routine","unitId":2,"sym":-5,"node":-5},"view":"locations","has":["(null)"]},
+    {"id":"target.negative-unit-is-null","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"type","unitId":-1,"sym":1,"node":1},"view":"locations","has":["(null)"]},
+    {"id":"target.include-index-past-the-end-is-null","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"include","unitId":2,"sym":-1,"node":99999},"view":"locations","has":["(null)"]},
+    {"id":"target.module-negative-unit-is-null","method":"pastree/outlineTarget","file":"StructUnit.pas","params":{"kind":"module","unitId":-7,"sym":-1,"node":0},"view":"locations","has":["(null)"]},
     {"id":"project.files","method":"pastree/outline","file":"StructApp.dpr","params":{"scope":"project"},"order":["\"files\":[[\"file:///","/structure/StructApp.dpr\",\"StructApp\",0],[\"file:///","/structure/StructBase.pas\",\"StructBase\",","/structure/StructUnit.pas\",\"StructUnit\","]}
   ]
 }

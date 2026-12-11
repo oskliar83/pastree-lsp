@@ -25,7 +25,11 @@ back and forward through it like any other IDE navigation.
 ### Ctrl+Click navigation
 
 Ctrl+Click on an identifier navigates to its declaration through the same
-resolver as the menu command. It is a mouse hook on the editor, so it works
+resolver as the menu command - except on a routine that has a body, where it
+lands in the body, on its first statement (`textDocument/definition` goes on
+to the implementation; Find References labels the declaration itself through
+`pastree/declarationAt`). From the body, Ctrl+Shift+Up/Down goes back to the
+declaration. It is a mouse hook on the editor, so it works
 whatever the selected Insight Provider is - which is the point: RAD Studio gates
 part of its editor UI on DelphiLSP being the provider, and this gives those
 users PasTree navigation without giving up that slot. When PasTree *is* the

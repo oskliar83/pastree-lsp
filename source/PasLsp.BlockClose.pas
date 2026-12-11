@@ -189,6 +189,8 @@ var
   LLastLineAbove: Integer;      // last line with a visible token above caret
   LCandidateKind: TPasTokenKind;
   LCandidateLine: Integer;
+  LCandidateIdx: Integer;       // visible index of that opener
+  LAsmSwallows: Boolean;
   LPushIt: Boolean;
   LModuleKind: TPasTokenKind;
   LIndent, LBodyIndent, LCloser: string;
@@ -230,6 +232,7 @@ begin
   LLastLineAbove := -1;
   LCandidateKind := tkEndOfFile;
   LCandidateLine := -1;
+  LCandidateIdx := -1;
   // What kind of module this is decides what the final `end.` closes -
   // see the tkEnd branch. An include file has no head and behaves like a
   // unit there (its `end.`, if any, closes nothing of ours).
@@ -317,15 +320,42 @@ begin
       begin
         LCandidateKind := LTok.Kind;
         LCandidateLine := LineOf(LTok.Start);
+        LCandidateIdx := LIdx;
       end;
     end;
 
     LPrevKind := LTok.Kind;
   end;
 
+  // An `asm` typed above existing code reads that code as its body, up to
+  // the first `end` - which belonged to a block below. The swallowed
+  // `begin` then never opens, the counts balance, and the routine that now
+  // lacks an `end` looked complete. A word of the body below the caret that
+  // opens a Pascal block (no assembler mnemonic is spelled so) means the
+  // body is not assembler: the asm needs its own end.
+  LAsmSwallows := False;
+  if (LCandidateKind = tkAsm) and (LCandidateIdx >= 0) then
+  begin
+    LIdx := LCandidateIdx + 1;
+    while (LIdx < LCount) and (VisKind(LIdx) = tkAsmChunk) do
+    begin
+      LTok := LTokens[LVisible[LIdx]];
+      if (LTok.Start >= LCaretStart) and
+         (LStream.TokenTextEquals(LTok, 'begin') or
+          LStream.TokenTextEquals(LTok, 'try') or
+          LStream.TokenTextEquals(LTok, 'repeat') or
+          LStream.TokenTextEquals(LTok, 'case')) then
+      begin
+        LAsmSwallows := True;
+        Break;
+      end;
+      Inc(LIdx);
+    end;
+  end;
+
   // Both conditions from the unit header: the file misses at least one
   // closer, and the last code line above the caret opened a block.
-  if (LStackCount = 0) or (LCandidateLine < 0) or
+  if ((LStackCount = 0) and not LAsmSwallows) or (LCandidateLine < 0) or
      (LCandidateLine <> LLastLineAbove) then
     Exit;
 

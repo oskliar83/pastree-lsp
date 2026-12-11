@@ -609,6 +609,16 @@ type
     function AffectsAnalysis(const APath: string): Boolean;
     function IncludersOf(const APath: string; out AFirst: string): Integer;
     function IncluderMids(const APath: string): TArray<Integer>;
+    function DocModelId(const APath: string; out AInclude: Boolean): Integer;
+    function TargetSpanLen(const AFile: string; ALine, ACol: Integer;
+      const AName: string): Integer;
+    function IncludeIdentAt(AMid: Integer; const APath: string;
+      ALine, ACol: Integer; out AIdent: TPasNavIdent): Boolean;
+    function QualifierUnitAt(AMid, ALine, ACol: Integer;
+      out ATMid: Integer; out AName: string): Boolean;
+    function SymbolAtDoc(AMid: Integer; AInclude: Boolean;
+      const APath: string; ALine, ACol: Integer; out ATMid, ASym: Integer;
+      out AName: string): Boolean;
     procedure RefreshIncluders;
     procedure PublishClosure;
     procedure PublishDiagnosticCounts;
@@ -2388,6 +2398,227 @@ begin
   for LMid := 0 to High(FIncKeys) do
     if IndexStr(LKey, FIncKeys[LMid]) >= 0 then
       Result := Result + [LMid];
+end;
+
+{ THE MODEL A DOCUMENT IS ANSWERED FROM. A unit's own; for an $I include,
+  which has no model of its own, the FIRST unit (lowest model id) that
+  includes it - AInclude then True, and the position handlers read the
+  position in that unit's copy of the include (SymbolAtDoc, IncludeIdentAt)
+  rather than in its main file. An include several units pull in is answered
+  as the first of them read it: where a define or the code around the $I
+  makes the same text mean different things in two units, the other units'
+  meaning is not shown (SPEC.md, "An $I include as the document"). -1 when
+  neither. Before 2026-12-11 every position request answered null inside an
+  include ("file not in the analyzed closure") while the jumps INTO it, its
+  diagnostics and a rename from the host all worked. }
+function TLspServer.DocModelId(const APath: string;
+  out AInclude: Boolean): Integer;
+var
+  LMids: TArray<Integer>;
+begin
+  AInclude := False;
+  Result := -1;
+  if (FNav = nil) or (APath = '') then
+    Exit;
+  Result := FNav.ModelIdOf(APath);
+  if Result >= 0 then
+    Exit;
+  LMids := IncluderMids(APath);
+  if LMids <> nil then
+  begin
+    Result := LMids[0];
+    AInclude := True;
+  end;
+end;
+
+{ IdentAt for a position in an $I include of model AMid: the identifier
+  token there, read in the include's own token stream (the navigator's
+  IdentAt reads the main file). Name, Line, ColFrom and ColTo are set; Node
+  and the raw token fields are -1 - nothing here may index Files[0] with
+  them. False when the file is not one of the model's, or no identifier is
+  there. }
+function TLspServer.IncludeIdentAt(AMid: Integer; const APath: string;
+  ALine, ACol: Integer; out AIdent: TPasNavIdent): Boolean;
+var
+  LModel: TPasSemaModel;
+  LFull: string;
+  LFileId, LOffset, LRaw: Integer;
+  LTok: TPasToken;
+begin
+  Result := False;
+  AIdent := Default(TPasNavIdent);
+  AIdent.Node := -1;
+  AIdent.RawToken := -1;
+  AIdent.RawTokenTo := -1;
+  if (FProject = nil) or (AMid < 0) or (AMid >= FProject.ModelCount) or
+     not FProject.EnsureHydrated(AMid) then
+    Exit;
+  LModel := FProject.Model(AMid);
+  if LModel = nil then
+    Exit;
+  LFull := TPath.GetFullPath(APath);
+  LFileId := -1;
+  for var LIdx := 0 to High(LModel.Tree.Source.FileNames) do
+    if SameText(TPath.GetFullPath(LModel.Tree.Source.FileNames[LIdx]), LFull)
+    then
+    begin
+      LFileId := LIdx;
+      Break;
+    end;
+  if (LFileId < 0) or (LFileId > High(LModel.Tree.Source.Files)) then
+    Exit;
+  if not LModel.Tree.Source.Files[LFileId].OffsetOf(ALine, ACol, LOffset) then
+    Exit;
+  LRaw := LModel.Tree.Source.Files[LFileId].IdentTokenAt(LOffset);
+  if (LRaw < 0) or (LRaw > High(LModel.Tree.Source.Files[LFileId].Tokens)) then
+    Exit;
+  LTok := LModel.Tree.Source.Files[LFileId].Tokens[LRaw];
+  LModel.Tree.Source.Files[LFileId].OffsetToLineCol(LTok.Start, AIdent.Line,
+    AIdent.ColFrom);
+  AIdent.ColTo := AIdent.ColFrom + LTok.Len;
+  AIdent.Name := LModel.Tree.Source.Files[LFileId].TokenText(LTok);
+  Result := True;
+end;
+
+{ The length of a jump's range at (ALine, ACol) of AFile, 1-based: the token
+  there when it spells AName - a `&`-escaped name with its `&`, a dotted
+  unit name whole when AName is it or its last segment - and 0 (an empty
+  range at the position) when the text there is not the name. Before
+  2026-12-11 the range was Length(AName) laid over whatever stood at the
+  target: a routine's definition lands on the first statement of its body,
+  and `Result := ...` under `function Pick` was cut to `Resu`; a dotted
+  unit's header was covered by its last segment's length from its first
+  (6 of `Nav.Dotted`'s 10 characters). }
+function TLspServer.TargetSpanLen(const AFile: string; ALine, ACol: Integer;
+  const AName: string): Integer;
+var
+  LText, LLine: string;
+  LLines: TArray<string>;
+  LFrom, LEnd, LLen: Integer;
+
+  function IsIdentChar(AChar: Char): Boolean;
+  begin
+    Result := CharInSet(AChar, ['A'..'Z', 'a'..'z', '0'..'9', '_']) or
+      (Ord(AChar) > 127);
+  end;
+
+  // `unit {note} Foo` is still a header: the brace comments of the text
+  // before the name dropped.
+  function WithoutBraceComments(const AText: string): string;
+  var
+    LInComment: Boolean;
+  begin
+    Result := '';
+    LInComment := False;
+    for var LCh in AText do
+      if LInComment then
+        LInComment := LCh <> '}'
+      else if LCh = '{' then
+        LInComment := True
+      else
+        Result := Result + LCh;
+  end;
+
+begin
+  Result := 0;
+  if (AName = '') or (ALine < 1) or (ACol < 1) then
+    Exit;
+  LText := LiveTextOf(AFile);
+  if LText = '' then
+    Exit;
+  LLines := LText.Replace(#13#10, #10).Replace(#13, #10).Split([#10]);
+  if ALine > Length(LLines) then
+    Exit;
+  LLine := LLines[ALine - 1];
+  LFrom := ACol;
+  if (LFrom <= Length(LLine)) and (LLine[LFrom] = '&') then
+    Inc(LFrom);
+  if (LFrom > Length(LLine)) or not IsIdentChar(LLine[LFrom]) then
+    Exit;
+  // The dotted run from the position: identifiers joined by single dots.
+  LEnd := LFrom;
+  while True do
+  begin
+    while (LEnd <= Length(LLine)) and IsIdentChar(LLine[LEnd]) do
+      Inc(LEnd);
+    if (LEnd < Length(LLine)) and (LLine[LEnd] = '.') and
+       IsIdentChar(LLine[LEnd + 1]) and
+       not SameText(Copy(LLine, LFrom, LEnd - LFrom), AName) then
+      Inc(LEnd)
+    else
+      Break;
+  end;
+  LLen := LEnd - LFrom;
+  // A module header (`unit Nav.Dotted;`): the whole dotted name, whichever
+  // segment the jump was asked from - the navigator names the target by the
+  // segment clicked.
+  if MatchText(Trim(WithoutBraceComments(Copy(LLine, 1, ACol - 1))),
+       ['unit', 'program', 'library', 'package']) then
+  begin
+    while (LEnd < Length(LLine)) and (LLine[LEnd] = '.') and
+          IsIdentChar(LLine[LEnd + 1]) do
+    begin
+      Inc(LEnd);
+      while (LEnd <= Length(LLine)) and IsIdentChar(LLine[LEnd]) do
+        Inc(LEnd);
+    end;
+    Exit(LEnd - ACol);
+  end;
+  if SameText(Copy(LLine, LFrom, LLen), AName) or
+     (LLen > Length(AName)) and
+     SameText(Copy(LLine, LEnd - Length(AName) - 1, Length(AName) + 1),
+       '.' + AName) then
+    Result := LEnd - ACol
+  else if SameText(Copy(LLine, LFrom, Length(AName)), AName) and
+     ((LFrom + Length(AName) > Length(LLine)) or
+      not IsIdentChar(LLine[LFrom + Length(AName)])) then
+    Result := LFrom + Length(AName) - ACol;
+end;
+
+{ A unit named where neither UnitAt nor SymbolAt answers: the identifier at
+  the position resolves (IdentAt + ResolveDecl, what definition asks) to a
+  unit's module header - a dotted unit name qualifying a member. ATMid is
+  that unit, AName its name as its file spells it (UnitHeaderTarget's). }
+function TLspServer.QualifierUnitAt(AMid, ALine, ACol: Integer;
+  out ATMid: Integer; out AName: string): Boolean;
+var
+  LIdent: TPasNavIdent;
+  LTarget, LHeader: TPasNavTarget;
+begin
+  Result := False;
+  ATMid := -1;
+  AName := '';
+  if not FNav.IdentAt(AMid, ALine, ACol, LIdent) or
+     not FNav.ResolveDecl(AMid, LIdent.Node, LTarget) or
+     (LTarget.UnitId < 0) or
+     not FNav.UnitHeaderTarget(LTarget.UnitId, LHeader) then
+    Exit;
+  if not SameFileName(LHeader.FilePath, LTarget.FilePath) or
+     (LHeader.Line <> LTarget.Line) or (LHeader.Col <> LTarget.Col) then
+    Exit;
+  ATMid := LTarget.UnitId;
+  AName := ChangeFileExt(ExtractFileName(FProject.ModelFile(ATMid)), '');
+  // The word clicked must be a segment of that name: a builtin resolves to
+  // System's header too (its home), and `Length` is not a name of System.
+  Result := SameText(LIdent.Name, AName) or
+    MatchText(LIdent.Name, SplitString(AName, '.'));
+  if not Result then
+  begin
+    ATMid := -1;
+    AName := '';
+  end;
+end;
+
+// SymbolAt for the document a DocModelId answered: the navigator's own for a
+// unit, SymbolAtFile (the position read in the include) for an include.
+function TLspServer.SymbolAtDoc(AMid: Integer; AInclude: Boolean;
+  const APath: string; ALine, ACol: Integer; out ATMid, ASym: Integer;
+  out AName: string): Boolean;
+begin
+  if AInclude then
+    Result := FNav.SymbolAtFile(AMid, APath, ALine, ACol, ATMid, ASym, AName)
+  else
+    Result := FNav.SymbolAt(AMid, ALine, ACol, ATMid, ASym, AName);
 end;
 
 { Brings FIncluders up to date with FProject: every model whose file table is
@@ -4877,7 +5108,7 @@ var
   LLine, LChar, LPasLine, LPasCol, LMid, LRawTok: Integer;
   LIdent: TPasNavIdent;
   LTarget, LImplTarget, LDeclTarget: TPasNavTarget;
-  LResolved, LOwnHeader: Boolean;
+  LResolved, LOwnHeader, LInclude: Boolean;
   LIfStart, LIfLen, LIfMid, LIfSym: Integer;
   LIfHit: TPasRefHit;
   LSymMid, LSym, LDeclLine, LDeclCol: Integer;
@@ -4899,13 +5130,64 @@ begin
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   if FNav = nil then
     Exit(BuildResponse(AMsg.IdJson, 'null'));   // analysis produced nothing
-  LMid := FNav.ModelIdOf(LPath);
+  LMid := DocModelId(LPath, LInclude);
   if LMid < 0 then
   begin
     LogCommand(AMsg.Method, 'file not in the analyzed closure: ' + LPath);
     Exit(BuildResponse(AMsg.IdJson, 'null'));
   end;
   LspToPasTree(LLine, LChar, LPasLine, LPasCol);
+  // AN $I INCLUDE (DocModelId: the first unit including it). The
+  // navigator's position calls below read the MAIN file by line, so a
+  // position in an include is resolved by symbol alone (SymbolAtFile) - the
+  // directive names, `$IF` names and a bare `inherited` are not answered
+  // there. The declaration it names, and for a routine declared in its
+  // unit's main file the body, as below.
+  if LInclude then
+  begin
+    if not FNav.SymbolAtFile(LMid, LPath, LPasLine, LPasCol, LSymMid, LSym,
+         LSymName) or not FNav.DeclHit(LSymMid, LSym, LIfHit) then
+    begin
+      LogCommand(AMsg.Method, Format('%s (an include of %s) names no source'
+        + ' declaration', [PosTag(LPath, LPasLine, LPasCol),
+         TPath.GetFileName(FProject.ModelFile(LMid))]));
+      Exit(BuildResponse(AMsg.IdJson, 'null'));
+    end;
+    LTarget := Default(TPasNavTarget);
+    LTarget.UnitId := LSymMid;
+    LTarget.FilePath := LIfHit.FilePath;
+    LTarget.Line := LIfHit.Line;
+    LTarget.Col := LIfHit.Col;
+    LTarget.Name := LSymName;
+    if not ADeclarationOnly and
+       (FProject.Model(LSymMid).Symbols[LSym].Kind = skRoutine) and
+       SameFileName(LTarget.FilePath, FProject.ModelFile(LSymMid)) then
+    begin
+      LTargetFile := LTarget.FilePath;
+      LDeclLine := LTarget.Line;
+      LDeclCol := LTarget.Col;
+      LFound := FWS.InFile<Boolean>(LTargetFile,
+        function(ANav: TPasNavigator; AFileMid: Integer): Boolean
+        begin
+          Result := ANav.GotoImplementation(AFileMid, LDeclLine, LDeclCol,
+            LImplTarget);
+        end);
+      WsDone(AMsg.Method);
+      if FWS.Status.Cancelled then
+        Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED,
+          'request cancelled'));
+      if LFound then
+        LTarget := LImplTarget;
+    end;
+    LogCommand(AMsg.Method, Format('%s (an include of %s) ''%s'' -> %s',
+      [PosTag(LPath, LPasLine, LPasCol),
+       TPath.GetFileName(FProject.ModelFile(LMid)), LSymName,
+       PosTag(LTarget.FilePath, LTarget.Line, LTarget.Col)]));
+    Exit(BuildResponse(AMsg.IdJson,
+      LocationWithTypes(LTarget.FilePath, LTarget.Line, LTarget.Col,
+        TargetSpanLen(LTarget.FilePath, LTarget.Line, LTarget.Col,
+          LTarget.Name))));
+  end;
   // A conditional symbol FIRST: the name in `{$IFDEF X}` sits inside what
   // IdentAt sees as a comment, so it is a miss there, while DefineAt reads
   // the preprocessor's own record of the directive (PasTree 0.27.0). The
@@ -4920,7 +5202,8 @@ begin
          PosTag(LTarget.FilePath, LTarget.Line, LTarget.Col)]));
       Exit(BuildResponse(AMsg.IdJson,
         LocationWithTypes(LTarget.FilePath, LTarget.Line, LTarget.Col,
-          Length(LTarget.Name))));
+          TargetSpanLen(LTarget.FilePath, LTarget.Line, LTarget.Col,
+            LTarget.Name))));
     end;
     if FNav.IsProjectDefined(LDefName) then
       LogCommand(AMsg.Method, Format('%s define ''%s'' comes from the project '
@@ -5054,9 +5337,12 @@ begin
   LogCommand(AMsg.Method, Format('%s ''%s'' -> %s',
     [PosTag(LPath, LPasLine, LPasCol), LIdent.Name,
      PosTag(LTarget.FilePath, LTarget.Line, LTarget.Col)]));
+  // The range is the name at the target, or empty where the target is not
+  // the name - a routine's body (TargetSpanLen).
   Result := BuildResponse(AMsg.IdJson,
     LocationWithTypes(LTarget.FilePath, LTarget.Line, LTarget.Col,
-      Length(LTarget.Name)));
+      TargetSpanLen(LTarget.FilePath, LTarget.Line, LTarget.Col,
+        LTarget.Name)));
 end;
 
 { textDocument/completion - the answers come from PasLsp.Completion, which
@@ -5402,7 +5688,9 @@ var
   LAnswer: TLspCompletionAnswer;
   LStart: UInt64;
   LSB: TStringBuilder;
+  LIncomplete: Boolean;
 begin
+  LIncomplete := False;
   LPath := DocPathOf(AMsg.Params);
   if (LPath = '') or
      not AMsg.Params.TryGetValue<Integer>('position.line', LLine) or
@@ -5449,6 +5737,13 @@ begin
     else
       LAnswer := FCompletion.CompleteAt(LPath, LText, LPasLine, LPasCol,
         nil, -1);
+    // A STANDALONE answer for a file the analysis will hold is a part of the
+    // list - no other unit's names, generics unsubstituted - and says so:
+    // `isIncomplete: true` asks the client to ask again (COMPLETION.md).
+    // Before 2026-12-11 it went out as complete, and a list asked before the
+    // first analysis finished stayed short until the next keystroke. A file
+    // outside the closure answers standalone for good: complete.
+    LIncomplete := (FProject = nil) or ((LMid < 0) and AffectsAnalysis(LPath));
   end;
 
   LSB := TStringBuilder.Create;
@@ -5468,11 +5763,13 @@ begin
       // answer was in flight (COMPLETION.md). The routine head word rides
       // the item's data field - our RAD client reads it for the viewer's
       // class column, every other client ignores data it did not create.
+      // A deprecated declaration: CompletionItemTag.Deprecated (1).
       LSB.Append(Format(
-        '{"label":%s,"kind":%d,"detail":%s,"sortText":%s,'
+        '{"label":%s,"kind":%d,"detail":%s,%s"sortText":%s,'
         + '"textEdit":{"range":%s,"newText":%s}%s%s}',
         [LQuotedLabel, LAnswer.Items[LIdx].Kind,
          JsonQuote(LAnswer.Items[LIdx].Detail),
+         IfThen(LAnswer.Items[LIdx].Deprecated, '"tags":[1],', ''),
          JsonQuote(LAnswer.Items[LIdx].SortText),
          LRangeJson, LQuotedLabel,
          CompletionDocJson(LAnswer.Items[LIdx]),
@@ -5480,9 +5777,11 @@ begin
     end;
     LogDetail(Format('completion: %s -> %d items in %d ms (%s)',
       [PosTag(LPath, LPasLine, LPasCol), Length(LAnswer.Items),
-       GetTickCount64 - LStart, LAnswer.Provider]));
+       GetTickCount64 - LStart, LAnswer.Provider +
+       IfThen(LIncomplete, ', incomplete: no analysis yet', '')]));
     Result := BuildResponse(AMsg.IdJson,
-      '{"isIncomplete":false,"items":[' + LSB.ToString + ']}');
+      '{"isIncomplete":' + IfThen(LIncomplete, 'true', 'false') +
+      ',"items":[' + LSB.ToString + ']}');
   finally
     LSB.Free;
   end;
@@ -5640,7 +5939,7 @@ var
   LRowsStart: UInt64;
   LPath, LName, LUnitFile: string;
   LLine, LChar, LPasLine, LPasCol, LMid, LTMid, LSym, LRawTok: Integer;
-  LInclDecl, LImplHeaders: Boolean;
+  LInclDecl, LImplHeaders, LInclude: Boolean;
   LHits: TArray<TPasRefHit>;
   LForms: TArray<TPasFormSite>;
   LDecl: TPasRefHit;
@@ -5670,7 +5969,10 @@ begin
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   if FNav = nil then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
-  LMid := FNav.ModelIdOf(LPath);
+  // An $I include: the symbol read in the first includer's copy of it
+  // (DocModelId); the unit, builtin and define identities read the main
+  // file by line, so they are not asked there.
+  LMid := DocModelId(LPath, LInclude);
   if LMid < 0 then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
   LspToPasTree(LLine, LChar, LPasLine, LPasCol);
@@ -5687,7 +5989,7 @@ begin
   // SymbolAt, tested first, CLAIMS a program's `X in '...'` uses item as an
   // ordinary symbol whose reference search then finds nothing (observed on
   // a .dpr; a unit's plain uses items it declines as documented).
-  if FNav.UnitAt(LMid, LPasLine, LPasCol, LTMid, LName) then
+  if not LInclude and FNav.UnitAt(LMid, LPasLine, LPasCol, LTMid, LName) then
   begin
     LKind := 'unit';
     // Through the workspace too (PasTree 0.122.0): the `uses` entries of the
@@ -5703,7 +6005,8 @@ begin
     if LInclDecl and (LTMid >= 0) and FNav.UnitDeclHit(LTMid, LDecl) then
       LHits := [LDecl] + LHits;
   end
-  else if FNav.SymbolAt(LMid, LPasLine, LPasCol, LTMid, LSym, LName) then
+  else if SymbolAtDoc(LMid, LInclude, LPath, LPasLine, LPasCol, LTMid, LSym,
+    LName) then
   begin
     LKind := 'symbol';
     if LImplHeaders then
@@ -5728,7 +6031,8 @@ begin
       LForms := FNav.FindFormSites(LTMid, LSym);
     end;
   end
-  else if FNav.BuiltinNameAt(LMid, LPasLine, LPasCol, LName) then
+  else if not LInclude and
+    FNav.BuiltinNameAt(LMid, LPasLine, LPasCol, LName) then
   begin
     LKind := 'builtin';
     LHits := FWS.FindBuiltinReferences(LName);
@@ -5737,7 +6041,8 @@ begin
       Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED,
         'request cancelled'));
   end
-  else if FNav.DefineAt(LMid, LPasLine, LPasCol, LName, LRawTok) then
+  else if not LInclude and
+    FNav.DefineAt(LMid, LPasLine, LPasCol, LName, LRawTok) then
   begin
     // The FOURTH identity (PasTree 0.27.0): the name in a $DEFINE / $UNDEF /
     // $IFDEF / $IFNDEF / Defined(). The $DEFINE sites are among the hits -
@@ -5899,6 +6204,8 @@ var
   LDecl: TPasRefHit;
   LFamily: TArray<TPasRenameFamilyMember>;
   LKey: TPasSymbolKey;
+  LInclude, LIsUnit, LIsSym: Boolean;
+  LModel: TPasSemaModel;
 begin
   Result := False;
   APlan := Default(TLspRenamePlanned);
@@ -5911,7 +6218,9 @@ begin
     AError := 'The project has not been analyzed yet.';
     Exit;
   end;
-  LMid := FNav.ModelIdOf(APath);
+  // An $I include: the symbol read in the first includer's copy of it
+  // (DocModelId), as the other position requests.
+  LMid := DocModelId(APath, LInclude);
   if LMid < 0 then
   begin
     AError := 'This file is not part of the analyzed project.';
@@ -5919,7 +6228,22 @@ begin
   end;
   // UnitAt before SymbolAt, for the reason HandleReferences states: on a
   // .dpr, SymbolAt claims an `X in '...'` uses item as an ordinary symbol.
-  if FNav.UnitAt(LMid, APasLine, APasCol, LTMid, LOther) then
+  // A DOTTED unit name qualifying a member (`Nav.Dotted.GetAnswer`) is
+  // neither - UnitAt matches `uses` items and the header only, and SymbolAt
+  // has no symbol for it - while definition and references resolve it to
+  // the unit: QualifierUnitAt asks the same resolution (2026-12-11 audit,
+  // where a plain `NavA.` qualifier was accepted and a dotted one refused).
+  LIsSym := False;
+  LIsUnit := not LInclude and
+    FNav.UnitAt(LMid, APasLine, APasCol, LTMid, LOther);
+  if not LIsUnit then
+  begin
+    LIsSym := SymbolAtDoc(LMid, LInclude, APath, APasLine, APasCol, LTMid,
+      LSym, APlan.OldName);
+    if not LIsSym and not LInclude then
+      LIsUnit := QualifierUnitAt(LMid, APasLine, APasCol, LTMid, LOther);
+  end;
+  if LIsUnit then
   begin
     APlan.IsUnit := True;
     { UnitAt's own answer, not a re-derivation from the header text: since
@@ -5961,10 +6285,11 @@ begin
         ExtractFileExt(APlan.FormPath));
     Exit;
   end;
-  if not FNav.SymbolAt(LMid, APasLine, APasCol, LTMid, LSym, APlan.OldName)
-  then
+  if not LIsSym then
   begin
-    if FNav.BuiltinNameAt(LMid, APasLine, APasCol, LOther) then
+    if LInclude then
+      AError := 'There is nothing renameable at that position.'
+    else if FNav.BuiltinNameAt(LMid, APasLine, APasCol, LOther) then
       AError := Format('''%s'' is a compiler builtin - it has no ' +
         'declaration to rename.', [LOther])
     else if FNav.DefineAt(LMid, APasLine, APasCol, LOther, LRawTok) then
@@ -5977,6 +6302,37 @@ begin
     else
       AError := 'There is nothing renameable at that position.';
     Exit;
+  end;
+  // WHAT THE PLAN WOULD REFUSE OR BREAK, decided before ANewName is: the
+  // identity check prepareRename asks must not green-light a position the
+  // rename then refuses (2026-12-11 audit). The same tests PasTree's
+  // PlanRename makes first, which need no search - a builtin, and no
+  // declaration site (the implicit Result) - and one it does not make: a
+  // CLASS OPERATOR's name is the language's (`Add`, `Implicit`), and
+  // renaming it is E2393, not a rename.
+  LModel := FProject.Model(LTMid);
+  if (LModel <> nil) and (LSym >= 0) and (LSym <= High(LModel.Symbols)) then
+  begin
+    if sfBuiltin in LModel.Symbols[LSym].Flags then
+    begin
+      AError := Format('''%s'' is a compiler builtin - it cannot be renamed.',
+        [LModel.Symbols[LSym].Name]);
+      Exit;
+    end;
+    if (LModel.Symbols[LSym].Kind = skRoutine) and
+       (LModel.RoutineHead(LSym) = rhOperator) then
+    begin
+      AError := Format('''%s'' is an operator - its name is the language''s,'
+        + ' so it cannot be renamed.', [LModel.Symbols[LSym].Name]);
+      Exit;
+    end;
+    if (LModel.Symbols[LSym].Kind <> skUnitRef) and
+       not FNav.DeclHit(LTMid, LSym, LDecl) then
+    begin
+      AError := 'This symbol has no declaration site to rename (an ' +
+        'implicit Result, or a compiler builtin).';
+      Exit;
+    end;
   end;
   if ANewName = '' then
     Exit(True);
@@ -6018,12 +6374,61 @@ end;
   position resolves to something unrenameable, because "a builtin has no
   declaration" is the whole content of the answer: a client puts an error's
   message in front of the user, a null only greys the command out. }
+{ The span of the unit name AName around (ALine, ACol) of AFile: the dotted
+  run the position is in, from its start, when it begins with AName. A
+  header's `unit Nav.Dotted;` and a qualifier's `Nav.Dotted.GetAnswer` are
+  one name to a unit rename, where IdentAt reports the segment under the
+  cursor - the range was `Nav` with the placeholder `Nav.Dotted`
+  (2026-12-11 audit). }
+function UnitNameSpan(const AText: string; ALine, ACol: Integer;
+  const AName: string; out AFrom, ALen: Integer): Boolean;
+var
+  LLines: TArray<string>;
+  LLine: string;
+  LStart, LEndAt: Integer;
+
+  function IsNameChar(AChar: Char): Boolean;
+  begin
+    Result := CharInSet(AChar, ['A'..'Z', 'a'..'z', '0'..'9', '_', '.']) or
+      (Ord(AChar) > 127);
+  end;
+
+begin
+  Result := False;
+  AFrom := 0;
+  ALen := 0;
+  if (AText = '') or (AName = '') or (ALine < 1) or (ACol < 1) then
+    Exit;
+  LLines := AText.Replace(#13#10, #10).Replace(#13, #10).Split([#10]);
+  if ALine > Length(LLines) then
+    Exit;
+  LLine := LLines[ALine - 1];
+  if ACol > Length(LLine) + 1 then
+    Exit;
+  LStart := Min(ACol, Length(LLine));
+  if (LStart < 1) or not IsNameChar(LLine[LStart]) then
+    LStart := ACol - 1;
+  if (LStart < 1) or not IsNameChar(LLine[LStart]) then
+    Exit;
+  while (LStart > 1) and IsNameChar(LLine[LStart - 1]) do
+    Dec(LStart);
+  LEndAt := LStart + Length(AName);
+  if not SameText(Copy(LLine, LStart, Length(AName)), AName) or
+     ((LEndAt <= Length(LLine)) and IsNameChar(LLine[LEndAt]) and
+      (LLine[LEndAt] <> '.')) then
+    Exit;
+  AFrom := LStart;
+  ALen := Length(AName);
+  Result := True;
+end;
+
 function TLspServer.HandlePrepareRename(const AMsg: TLspIncoming): string;
 var
   LPath, LError: string;
-  LLine, LChar, LPasLine, LPasCol, LMid: Integer;
+  LLine, LChar, LPasLine, LPasCol, LMid, LFrom, LLen: Integer;
   LIdent: TPasNavIdent;
   LPlan: TLspRenamePlanned;
+  LInclude, LSpan: Boolean;
 begin
   LPath := DocPathOf(AMsg.Params);
   if (LPath = '') or
@@ -6035,7 +6440,7 @@ begin
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   if FNav = nil then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
-  LMid := FNav.ModelIdOf(LPath);
+  LMid := DocModelId(LPath, LInclude);
   if LMid < 0 then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
   LspToPasTree(LLine, LChar, LPasLine, LPasCol);
@@ -6050,7 +6455,22 @@ begin
   // be the identifier UNDER THE CURSOR, in this file. For a dotted `uses`
   // name IdentAt reports the whole span as one identifier, which is exactly
   // right here - the new name replaces all of it.
-  if not FNav.IdentAt(LMid, LPasLine, LPasCol, LIdent) then
+  // A unit: its whole dotted name (UnitNameSpan). An $I include's position
+  // is read in the include (IncludeIdentAt).
+  if LPlan.IsUnit and UnitNameSpan(LiveTextOf(LPath), LPasLine, LPasCol,
+       LPlan.OldName, LFrom, LLen) then
+  begin
+    LIdent := Default(TPasNavIdent);
+    LIdent.Line := LPasLine;
+    LIdent.ColFrom := LFrom;
+    LIdent.ColTo := LFrom + LLen;
+    LSpan := True;
+  end
+  else if LInclude then
+    LSpan := IncludeIdentAt(LMid, LPath, LPasLine, LPasCol, LIdent)
+  else
+    LSpan := FNav.IdentAt(LMid, LPasLine, LPasCol, LIdent);
+  if not LSpan then
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_FAILED,
       'There is nothing renameable at that position.'));
   LogDetail(Format('prepareRename: %s %s ''%s'' ok',
@@ -7469,7 +7889,8 @@ const
     'implementation', 'initialization', 'finalization');
 var
   LScope, LPath, LItem: string;
-  LMid, LIdx, LTable, LSpan: Integer;
+  LMid, LIdx, LTable, LSpan, LCount: Integer;
+  LInclude: Boolean;
   LMids: TArray<Integer>;
   LEntries: TArray<TPasOutlineEntry>;
   LBuf: TJsonBuf;
@@ -7527,7 +7948,7 @@ begin
   LTreeMid := -1;
   if LScope = 'module' then
   begin
-    LMid := FNav.ModelIdOf(LPath);
+    LMid := DocModelId(LPath, LInclude);
     if LMid < 0 then
     begin
       Log('outline: file not in the analyzed closure: ' + LPath);
@@ -7543,6 +7964,21 @@ begin
     if (AMsg.Params <> nil)
       and AMsg.Params.GetValue<Boolean>('usesItems', False) then
       LEntries := WithUsesItems(FProject.Model(LMid).Tree, LEntries);
+    // An $I include: the outline of the first unit including it
+    // (DocModelId), cut to the rows the include itself writes - no module
+    // or section row, which belong to the unit.
+    if LInclude then
+    begin
+      LCount := 0;
+      for LIdx := 0 to High(LEntries) do
+        if SameText(TPath.GetFullPath(LEntries[LIdx].FilePath),
+             TPath.GetFullPath(LPath)) then
+        begin
+          LEntries[LCount] := LEntries[LIdx];
+          Inc(LCount);
+        end;
+      SetLength(LEntries, LCount);
+    end;
   end
   else
   begin
@@ -7782,7 +8218,8 @@ begin
       LFile := LTarget.FilePath;
       LLine := LTarget.Line;
       LCol := LTarget.Col;
-      LLen := Length(LTarget.Name);
+      LLen := TargetSpanLen(LTarget.FilePath, LTarget.Line, LTarget.Col,
+        LTarget.Name);
     end;
   end
   else if LKind = 'include' then
@@ -7797,7 +8234,16 @@ begin
   end
   else
   begin
-    LFound := (LSym >= 0) and FNav.DeclHit(LUnitId, LSym, LHit);
+    // Every index is the client's: TPasNavigator.DeclHit checks the unit
+    // but reads Symbols[ASym] unchecked, so a stale or forged `sym` past the
+    // model's end was an access violation, or a symbol of whatever memory
+    // lay there (2026-12-11 audit). Demotion drops a unit's text, never its
+    // Symbols, so the bound holds without hydrating.
+    LFound := (LSym >= 0) and (FProject <> nil) and (LUnitId >= 0) and
+      (LUnitId < FProject.ModelCount) and
+      (FProject.Model(LUnitId) <> nil) and
+      (LSym <= High(FProject.Model(LUnitId).Symbols)) and
+      FNav.DeclHit(LUnitId, LSym, LHit);
     if LFound then
     begin
       LFile := LHit.FilePath;
@@ -7890,7 +8336,8 @@ begin
      PosTag(LTarget.FilePath, LTarget.Line, LTarget.Col)]));
   Result := BuildResponse(AMsg.IdJson,
     LocationWithTypes(LTarget.FilePath, LTarget.Line, LTarget.Col,
-      Length(LTarget.Name)));
+      TargetSpanLen(LTarget.FilePath, LTarget.Line, LTarget.Col,
+        LTarget.Name)));
 end;
 
 { LSP SymbolKind for a PasTree symbol, or 0 for "do not put this in an
@@ -8473,10 +8920,11 @@ end;
   A named custom request is the honest shape (the `pastree/` prefix is the
   same convention `pastreeCall` and `pastreeHtml` follow).
 
-  Like completion, it must NOT call WaitAnalyzed: the whole point is the
-  declaration typed a second ago, which no rebuild has seen. It is a parse of
-  the live buffer; the last-good analysis, when there is one, is asked only
-  whether a property's accessor name is inherited from another unit. }
+  Like completion, it does not wait for the rebuild of the latest edit: the
+  whole point is the declaration typed a second ago, which no rebuild has
+  seen. It is a parse of the live buffer; the last-good analysis is asked
+  only whether a property's accessor name is inherited from another unit -
+  and when there is none yet, it is waited for (see below). }
 function TLspServer.HandleClassComplete(const AMsg: TLspIncoming): string;
 var
   LPath, LText, LEdits, LNames, LCaretJson: string;
@@ -8523,7 +8971,16 @@ begin
     LBodyOrder := boDeclaration;
   // The last-good analysis, when it holds this file, bridged exactly as
   // completion bridges it - asked only whether a name a property points at
-  // is inherited from another unit. Never waited for, for the reason above.
+  // is inherited from another unit. Not waited for while one is held, for
+  // the reason above. With NONE held - before the first analysis finishes,
+  // or while a rebuild has taken it - the answer was a parse of this unit
+  // alone, and it WROTE a second `GetBaseName` for a property whose
+  // accessor an ancestor in another unit declares (2026-12-11 audit): edits
+  // are applied, so a wrong one costs more than the wait.
+  if FProject = nil then
+    if not WaitAnalyzed(LPath, AMsg.IdJson) then
+      Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED,
+        'request cancelled'));
   LMid := -1;
   if FNav <> nil then
     LMid := FNav.ModelIdOf(LPath);
@@ -10144,6 +10601,7 @@ function TLspServer.HandleDocumentSymbol(const AMsg: TLspIncoming): string;
 var
   LPath, LItems, LParts: string;
   LMid, LScopeIdx: Integer;
+  LInclude: Boolean;
   LModel: TPasSemaModel;
 
   // The items of one scope as comma-joined DocumentSymbol JSON ('' = none).
@@ -10238,13 +10696,19 @@ begin
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   if FNav = nil then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
-  LMid := FNav.ModelIdOf(LPath);
+  // An $I include: the unit including it walked, and only the symbols the
+  // include itself declares kept (the file test in ScopeItems) - a type
+  // declared around the $I keeps its members out with it.
+  LMid := DocModelId(LPath, LInclude);
   if LMid < 0 then
   begin
     LogDetail('documentSymbol: file not in the analyzed closure: ' + LPath);
     Exit(BuildResponse(AMsg.IdJson, 'null'));
   end;
   LPath := TPath.GetFullPath(LPath);
+  // The including unit is not the open document, so it may be demoted.
+  if LInclude and not FProject.EnsureHydrated(LMid) then
+    Exit(BuildResponse(AMsg.IdJson, 'null'));
   LModel := FProject.Model(LMid);
 
   // Interface first, then implementation - source order, and the two are
@@ -10351,7 +10815,7 @@ var
   LIndent, LSpanIdx, LHeadLen, LSysMid: Integer;
   LSigSpans: TArray<Integer>;
   LBuiltinCode, LBuiltinKind: string;
-  LIsIfName, LIsBuiltin, LDirFunc: Boolean;
+  LIsIfName, LIsBuiltin, LDirFunc, LInclude: Boolean;
   LHoverNote: string;
   LIfStart, LIfLen, LIfMid, LIfSym, LBuiltinMid, LBuiltinSym: Integer;
   LSizeOf, LInstSize: Int64;
@@ -10390,7 +10854,10 @@ begin
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   if FNav = nil then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
-  LMid := FNav.ModelIdOf(LPath);
+  // An $I include: the first unit including it answers (DocModelId), by
+  // symbol alone - the define, `$IF` name, unit and builtin identities read
+  // the main file by line.
+  LMid := DocModelId(LPath, LInclude);
   if LMid < 0 then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
   LspToPasTree(LLine, LChar, LPasLine, LPasCol);
@@ -10402,8 +10869,14 @@ begin
   // a comment to the lexer), so it is asked first, and its span is taken
   // from its own reference row on this line - DefineAt reports only the
   // whole `{$...}` token, and the card should underline the name alone.
-  LIsDefine := FNav.DefineAt(LMid, LPasLine, LPasCol, LName, LRawTok);
-  if LIsDefine then
+  LIsDefine := not LInclude and
+    FNav.DefineAt(LMid, LPasLine, LPasCol, LName, LRawTok);
+  if LInclude then
+  begin
+    if not IncludeIdentAt(LMid, LPath, LPasLine, LPasCol, LIdent) then
+      Exit(BuildResponse(AMsg.IdJson, 'null'));
+  end
+  else if LIsDefine then
   begin
     LDefHits := FNav.FindDefineReferences(LName);
     LIdent := Default(TPasNavIdent);
@@ -10507,7 +10980,7 @@ begin
     LKind := 'compiler directive function';
     LNote := 'conditional expression function';
   end
-  else if not LIsIfName and
+  else if not LIsIfName and not LInclude and
     FNav.UnitAt(LMid, LPasLine, LPasCol, LTMid, LName) then
   begin
     LCode := 'unit ' + LName + ';';
@@ -10524,8 +10997,8 @@ begin
   end
   else if (LIsIfName and
       not (sfBuiltin in FProject.Model(LIfMid).Symbols[LIfSym].Flags)) or
-    (not LIsIfName and
-      FNav.SymbolAt(LMid, LPasLine, LPasCol, LTMid, LSymIdx, LName)) then
+    (not LIsIfName and SymbolAtDoc(LMid, LInclude, LPath, LPasLine,
+      LPasCol, LTMid, LSymIdx, LName)) then
   begin
     // Help Insight: the `///` block above the declaration, from the engine
     // (SymDocComment) and rendered here. A symbol is the only identity that
@@ -10573,8 +11046,8 @@ begin
       LNote := Format('%s %s',
         [KindWord(FProject.Model(LTMid).Symbols[LSymIdx].Kind), LName]);
   end
-  else if LIsIfName or FNav.BuiltinNameAt(LMid, LPasLine, LPasCol, LName,
-    LBuiltinMid, LBuiltinSym) then
+  else if LIsIfName or not LInclude and FNav.BuiltinNameAt(LMid, LPasLine,
+    LPasCol, LName, LBuiltinMid, LBuiltinSym) then
   begin
     LCode := LName;
     LNote := 'compiler builtin - no source declaration';
@@ -11126,7 +11599,8 @@ begin
        PosTag(LTarget.FilePath, LTarget.Line, LTarget.Col)]));
     Exit(BuildResponse(AMsg.IdJson,
       LocationWithTypes(LTarget.FilePath, LTarget.Line, LTarget.Col,
-        Length(LTarget.Name))));
+        TargetSpanLen(LTarget.FilePath, LTarget.Line, LTarget.Col,
+          LTarget.Name))));
   end;
 
   // Route 2: the resolved type symbol, for the same-unit case where the type
@@ -11280,6 +11754,7 @@ var
   LLineToks: TArray<TPasToken>;
   LPath: string;
   LMid, LFileId, LIdx, LNode, LSymIdx, LResMid, LResSym, LCount: Integer;
+  LInclude: Boolean;
   LModel: TPasSemaModel;
   LExt: TPasExtRef;
   LTokens: TList<TSemanticToken>;
@@ -11356,7 +11831,12 @@ var
        (LVis.TokenIndex > High(Stream.Tokens)) then
       Exit;
     Stream.OffsetToLineCol(Stream.Tokens[LVis.TokenIndex].Start, LLine, LCol);
-    Result := FNav.SymbolAt(LMid, LLine, LCol, AMid, ASym, LName);
+    // SymbolAt reads the main file; a token of an include is read in it.
+    if LFileId = 0 then
+      Result := FNav.SymbolAt(LMid, LLine, LCol, AMid, ASym, LName)
+    else
+      Result := FNav.SymbolAtFile(LMid, LModel.Tree.Source.FileNames[LFileId],
+        LLine, LCol, AMid, ASym, LName);
   end;
 
   // AOnlyLine > 0: ANode's token is in this file on that line. Asked before
@@ -11435,7 +11915,10 @@ begin
   Result := nil;
   if (FNav = nil) or (FProject = nil) then
     Exit;
-  LMid := FNav.ModelIdOf(APath);
+  // An $I include has no model: the first unit including it answers
+  // (DocModelId), in its copy of the include - its names, and its dead
+  // branches greyed as that unit's defines leave them.
+  LMid := DocModelId(APath, LInclude);
   if LMid < 0 then
     Exit;
   LModel := FProject.Model(LMid);
@@ -11453,7 +11936,7 @@ begin
   // Which of the model's files IS this document - normally [0], the main
   // file, but a request for an $I include is a legal request too.
   LPath := TPath.GetFullPath(APath);
-  LFileId := 0;
+  LFileId := -1;
   for LIdx := 0 to High(LModel.Tree.Source.FileNames) do
     if SameText(TPath.GetFullPath(LModel.Tree.Source.FileNames[LIdx]), LPath)
     then
@@ -11461,6 +11944,14 @@ begin
       LFileId := LIdx;
       Break;
     end;
+  if LFileId < 0 then
+  begin
+    // The unit's own file under another spelling: its main file, as before.
+    // An include must be found by name - its tokens are not the main file's.
+    if LInclude then
+      Exit;
+    LFileId := 0;
+  end;
 
   // AOnlyLine's offsets in the stream: [LLineFrom, LLineTo).
   LLineFrom := 0;
@@ -11646,7 +12137,7 @@ var
   LTok: TSemanticToken;
   LSB: TStringBuilder;
   LStart: UInt64;
-  LIsRange: Boolean;
+  LIsRange, LIsInclude: Boolean;
 begin
   LStart := GetTickCount64;
   LIsRange := AMsg.Method.EndsWith('/range');
@@ -11669,7 +12160,8 @@ begin
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   if FNav = nil then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
-  if FNav.ModelIdOf(LPath) < 0 then
+  // An $I include is answered from the unit including it (DocModelId).
+  if DocModelId(LPath, LIsInclude) < 0 then
   begin
     LogDetail('semanticTokens: file not in the analyzed closure: ' + LPath);
     Exit(BuildResponse(AMsg.IdJson, 'null'));
@@ -11726,6 +12218,7 @@ var
   LPath, LName, LKey: string;
   LLine, LChar, LPasLine, LPasCol, LMid, LTMid, LSymIdx, LIdx: Integer;
   LRawTok: Integer;
+  LInclude: Boolean;
   LHits: TArray<TPasRefHit>;
   LDecl: TPasRefHit;
   LSB: TStringBuilder;
@@ -11749,7 +12242,8 @@ begin
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   if FNav = nil then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
-  LMid := FNav.ModelIdOf(LPath);
+  // An $I include: as HandleReferences, the symbol identity alone.
+  LMid := DocModelId(LPath, LInclude);
   if LMid < 0 then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
   LspToPasTree(LLine, LChar, LPasLine, LPasCol);
@@ -11761,21 +12255,24 @@ begin
   // the files it $I-includes, the declaration hit can be in any unit, and the
   // define search has no per-model form.
   LHits := nil;
-  if FNav.UnitAt(LMid, LPasLine, LPasCol, LTMid, LName) then
+  if not LInclude and FNav.UnitAt(LMid, LPasLine, LPasCol, LTMid, LName) then
   begin
     LHits := FNav.FindUnitReferences(LTMid, LMid);
     if FNav.UnitDeclHit(LTMid, LDecl) then
       LHits := [LDecl] + LHits;
   end
-  else if FNav.SymbolAt(LMid, LPasLine, LPasCol, LTMid, LSymIdx, LName) then
+  else if SymbolAtDoc(LMid, LInclude, LPath, LPasLine, LPasCol, LTMid,
+    LSymIdx, LName) then
   begin
     LHits := FNav.FindReferences(LTMid, LSymIdx, False, False, LMid);
     if FNav.DeclHit(LTMid, LSymIdx, LDecl) then
       LHits := [LDecl] + LHits;
   end
-  else if FNav.BuiltinNameAt(LMid, LPasLine, LPasCol, LName) then
+  else if not LInclude and
+    FNav.BuiltinNameAt(LMid, LPasLine, LPasCol, LName) then
     LHits := FNav.FindBuiltinReferences(LName, LMid)
-  else if FNav.DefineAt(LMid, LPasLine, LPasCol, LName, LRawTok) then
+  else if not LInclude and
+    FNav.DefineAt(LMid, LPasLine, LPasCol, LName, LRawTok) then
     LHits := DefineHitsToRefs(FNav.FindDefineReferences(LName))
   else
     Exit(BuildResponse(AMsg.IdJson, 'null'));

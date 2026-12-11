@@ -25,5 +25,5 @@
    {"id":"grey.if-not-true-constant","method":"textDocument/semanticTokens/full","file":"InactiveUnit.pas","view":"tokens","has":[" {$MESSAGE HINT 'r54 dead'}  comment"],"xfail":"the branch of {$IF not Flag} is not grey"},
    {"id":"grey.if-trunc-live","method":"textDocument/semanticTokens/full","file":"InactiveUnit.pas","view":"tokens","hasNot":["{$MESSAGE HINT 'r58 live'}  comment"],"xfail":"the live branch of {$IF Trunc(Ratio) = 1} is grey"},
    {"id":"include.live-and-dead-diagnostics","diagnostics":"Regions.inc","has":["H1054 i01 live","H1054 i03 live"],"hasNot":["i02 dead"]},
-   {"id":"include.dead-branch-grey","method":"textDocument/semanticTokens/full","file":"Regions.inc","view":"tokens","has":["${line:i02}:1 {@i02}procedure Inc02; begin end; comment"],"xfail":"semanticTokens/full answers null for an open include file: nothing in it is grey"}
+   {"id":"include.dead-branch-grey","method":"textDocument/semanticTokens/full","file":"Regions.inc","view":"tokens","has":["${line:i02}:1 {@i02}procedure Inc02; begin end; comment"]}
   ]}
