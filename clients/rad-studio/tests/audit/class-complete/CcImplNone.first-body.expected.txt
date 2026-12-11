@@ -1,0 +1,27 @@
+unit CcImplNone;
+
+// Class completion into an implementation section that holds nothing at all.
+
+interface
+
+type
+  TShapeless = class
+  public
+    Value: Integer;
+    {@m}procedure First;
+    
+  end;
+
+implementation
+
+{ TShapeless }
+
+procedure TShapeless.First;
+begin
+  
+end;
+
+end.
+
+<<provider: pastree/classComplete: 1 to implement, 0 member edit(s) in TShapeless>>
+<<caret: 21:3>>

@@ -1,0 +1,7 @@
+{"project":"MissApp.dpr","rtl":true,"open":["MissUnit.pas","MissApp.dpr"],"cases": [
+   {"id":"missing.f2613-on-the-name","diagnostics":"MissUnit.pas","has":["${line:gone}:${col:gone}-${line:gone}:28 S1 F2613 Unit 'NoSuchUnitAnywhere' not found"]},
+   {"id":"missing.no-e2003-behind-it","diagnostics":"MissUnit.pas","hasNot":["E2003","DeclaredByTheMissingUnit"]},
+   {"id":"missing.typed-mismatch-still-reported","diagnostics":"MissUnit.pas","at":"s","type":"  S := 5;","has":["${line:s}:12-","S1 E2010"]},
+   {"id":"missing.program-is-clean","diagnostics":"MissApp.dpr","count":0},
+   {"id":"missing.program-typed-error","diagnostics":"MissApp.dpr","at":"m","type":"  Writeln(Undecl);","has":["${line:m}:15-${line:m}:21 S1 E2003"]}
+  ]}

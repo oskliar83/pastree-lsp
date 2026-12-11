@@ -1,0 +1,20 @@
+{
+ "project": "HoverApp.dpr",
+ "platform": "Win32",
+ "rtl": true,
+ "open": [
+  "HvSizes.pas"
+ ],
+ "cases": [
+  { "id": "size.TRecManaged", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TRecManaged", "view": "hover", "has": [  "sizeOf=32\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 32",  "enumCount=-1\n",  "line=${line:TRecManaged}\n" ] },
+  { "id": "size.TWithIntf", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TWithIntf", "view": "hover", "has": [  "sizeOf=4\n",  "sizeOfMin=false",  "instanceSize=24\n",  "instanceSizeMin=false",  "InstanceSize: 24_",  "enumCount=-1\n",  "line=${line:TWithIntf}\n" ] },
+  { "id": "size.TWithTwoIntf", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TWithTwoIntf", "view": "hover", "has": [  "sizeOf=4\n",  "sizeOfMin=false",  "instanceSize=28\n",  "instanceSizeMin=false",  "InstanceSize: 28_",  "enumCount=-1\n",  "line=${line:TWithTwoIntf}\n" ] },
+  { "id": "size.TIntfChild", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TIntfChild", "view": "hover", "has": [  "sizeOf=4\n",  "sizeOfMin=false",  "instanceSize=32\n",  "instanceSizeMin=false",  "InstanceSize: 32_",  "enumCount=-1\n",  "line=${line:TIntfChild}\n" ] },
+  { "id": "size.TMyFile", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TMyFile", "view": "hover", "has": [  "sizeOf=592\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 592",  "enumCount=-1\n",  "line=${line:TMyFile}\n" ] },
+  { "id": "size.TMyVariant", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TMyVariant", "view": "hover", "has": [  "sizeOf=16\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 16",  "enumCount=-1\n",  "line=${line:TMyVariant}\n" ] },
+  { "id": "size.TMyOleVariant", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TMyOleVariant", "view": "hover", "has": [  "sizeOf=16\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 16",  "enumCount=-1\n",  "line=${line:TMyOleVariant}\n" ] },
+  { "id": "size.TMyTextFile", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TMyTextFile", "view": "hover", "has": [  "sizeOf=730\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 730",  "enumCount=-1\n",  "line=${line:TMyTextFile}\n" ] },
+  { "id": "size.TEmptyClass", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TEmptyClass", "view": "hover", "has": [  "sizeOf=4\n",  "sizeOfMin=false",  "instanceSize=8\n",  "instanceSizeMin=false",  "InstanceSize: 8_",  "enumCount=-1\n",  "line=${line:TEmptyClass}\n" ] },
+  { "id": "size.TDerived2", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TDerived2", "view": "hover", "has": [  "sizeOf=4\n",  "sizeOfMin=false",  "instanceSize=36\n",  "instanceSizeMin=false",  "InstanceSize: 36_",  "enumCount=-1\n",  "line=${line:TDerived2}\n" ] }
+ ]
+}

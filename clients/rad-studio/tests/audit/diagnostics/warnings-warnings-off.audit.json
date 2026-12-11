@@ -1,0 +1,6 @@
+{"project":"WarnApp.dpr","rtl":true,"init":{"warnings":false},"open":["WarnFlow.pas","WarnDecl.pas","WarnConv.pas","WarnSwitch.pas"],"cases": [
+   {"id":"flow.hints-only","diagnostics":"WarnFlow.pas","hasNot":[" S2 ","W1035","W1036","W1037"],"has":["${line:u1}:${col:u1}-${line:u1}:14 S3 H2164","${line:d1}:${col:d1}-${line:d1}:9 S3 H2077"]},
+   {"id":"decl.nothing","diagnostics":"WarnDecl.pas","count":0},
+   {"id":"conv.nothing","diagnostics":"WarnConv.pas","count":0},
+   {"id":"switch.message-warning-off-hint-on","diagnostics":"WarnSwitch.pas","hasNot":["W1054"," S2 "],"has":[" S3 H1054 a hint by directive"]}
+  ]}

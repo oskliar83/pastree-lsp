@@ -1,0 +1,15 @@
+{
+  "project": "StructApp.dpr",
+  "platform": "Win64",
+  "open": ["StructCond.pas"],
+  "cases": [
+    {"id":"win64.sizeof-pointer","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@l12} comment"],"hasNot":["{@d12} comment"]},
+    {"id":"win64.platform-defines","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@l17} comment","{@l19} comment","{@l27} comment"],"hasNot":["{@l16} comment","{@d18} comment","{@d20} comment","{@l28} comment"]},
+    {"id":"win64.the-rest-is-unchanged","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@d1} comment","{@d21} comment","{@d23} comment"],"hasNot":["{@l1} comment","{@l22} comment","{@l24} comment"]},
+    {"id":"win64.sizeof-extended-is-8","method":"textDocument/semanticTokens/full","file":"StructCond2.pas","view":"tokens","has":["{@l10} comment"],"hasNot":["{@d10} comment"]},
+    {"id":"win64.sizeof-nativeint-is-pointer","method":"textDocument/semanticTokens/full","file":"StructCond2.pas","view":"tokens","has":["{@d15} comment"],"hasNot":["{@l15} comment"]},
+    {"id":"win64.cpux86-nested","method":"textDocument/semanticTokens/full","file":"StructCond2.pas","view":"tokens","has":["{@l25} comment"]},
+    {"id":"win64.xor-of-two-defined","method":"textDocument/semanticTokens/full","file":"StructCond2.pas","view":"tokens","hasNot":["{@d27} comment"]},
+    {"id":"win64.defines-at","method":"pastree/definesAt","file":"StructCond.pas","at":"l0","has":["\"name\":\"WIN64\",\"origin\":\"platform\"","\"name\":\"CPUX64\",\"origin\":\"platform\"","\"name\":\"CPU64BITS\",\"origin\":\"platform\"","\"name\":\"MSWINDOWS\",\"origin\":\"platform\""],"hasNot":["\"name\":\"WIN32\"","\"name\":\"CPUX86\"","\"name\":\"CPU386\"","\"name\":\"CPU32BITS\""]}
+  ]
+}

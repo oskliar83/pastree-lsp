@@ -1,0 +1,40 @@
+{
+ "project": "NavRtlApp.dpr",
+ "rtl": true,
+ "open": [
+  "NavRtl.pas"
+ ],
+ "cases": [
+  {"id":"rtl.inherited.create.is.tobject","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_inherited_create","has":["System.pas:"],"hasNot":["NavRtl.pas"],"view":"locations","count":1},
+  {"id":"rtl.bare.inherited.destructor","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_bare_inherited","has":["System.pas:"],"view":"locations","count":1},
+  {"id":"rtl.free.is.tobject","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_free","has":["System.pas:"],"view":"locations","count":1},
+  {"id":"rtl.generic.constructor","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_objlist_create","has":["System.Generics.Collections.pas:"],"view":"locations","count":1},
+  {"id":"rtl.generic.method.on.specialisation","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_list_add","has":["System.Generics.Collections.pas:"],"view":"locations","count":1},
+  {"id":"rtl.generic.property","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_list_count","has":["System.Generics.Collections.pas:"],"view":"locations","count":1},
+  {"id":"rtl.member.through.default.property.of.specialisation","method":"pastree/declarationAt","file":"NavRtl.pas","at":"u_item_id.viaindex","has":["NavRtl.pas:${line:d_item_id}:${col:d_item_id}-"],"view":"locations","count":1},
+  {"id":"rtl.member.through.generic.function.result","method":"pastree/declarationAt","file":"NavRtl.pas","at":"u_item_id.viafirst","has":["NavRtl.pas:${line:d_item_id}:${col:d_item_id}-"],"view":"locations","count":1},
+  {"id":"rtl.overload.by.tobject","method":"pastree/declarationAt","file":"NavRtl.pas","at":"u_take_obj.call","has":["NavRtl.pas:${line:d_take_obj}:${col:d_take_obj}-"],"view":"locations","count":1},
+  {"id":"rtl.overload.by.integer","method":"pastree/declarationAt","file":"NavRtl.pas","at":"u_take_int.call","has":["NavRtl.pas:${line:d_take_int}:${col:d_take_int}-"],"view":"locations","count":1},
+  {"id":"rtl.exception.variable","method":"pastree/declarationAt","file":"NavRtl.pas","at":"u_exc.use","has":["NavRtl.pas:${line:d_exc}:${col:d_exc}-"],"view":"locations","count":1},
+  {"id":"rtl.second.exception.variable.same.name","method":"pastree/declarationAt","file":"NavRtl.pas","at":"u_exc2.use","has":["NavRtl.pas:${line:d_exc2}:${col:d_exc2}-"],"view":"locations","count":1},
+  {"id":"rtl.exception.variable.references","method":"textDocument/references","file":"NavRtl.pas","at":"d_exc","view":"locations","has":["NavRtl.pas:${line:d_exc}:${col:d_exc}-","NavRtl.pas:${line:u_exc.use}:${col:u_exc.use}-"],"count":2,"params":{"context":{"includeDeclaration":true}}},
+  {"id":"rtl.exception.type.of.variable","method":"textDocument/typeDefinition","file":"NavRtl.pas","at":"u_exc.use","has":["NavRtl.pas:${line:d_enaverror}:${col:d_enaverror}-"],"view":"locations","count":1},
+  {"id":"rtl.member.of.exception","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_message","has":["System.SysUtils.pas:"],"view":"locations","count":1},
+  {"id":"rtl.library.class","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_tstringlist","has":["System.Classes.pas:"],"view":"locations","count":1},
+  {"id":"rtl.library.method","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_strings_add","has":["System.Classes.pas:"],"view":"locations","count":1},
+  {"id":"rtl.library.routine","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_inttostr","has":["System.SysUtils.pas:"],"view":"locations","count":1},
+  {"id":"rtl.unit.in.uses","method":"pastree/declarationAt","file":"NavRtl.pas","at":"x_uses_classes","has":["System.Classes.pas:"],"view":"locations","count":1},
+  {"id":"rtl.builtin.goes.to.system","method":"textDocument/definition","file":"NavRtl.pas","at":"x_length","has":["System.pas:"],"view":"locations","count":1},
+  {"id":"rtl.builtin.rename.refused","method":"textDocument/prepareRename","file":"NavRtl.pas","at":"x_length","has":["ERROR","builtin"]},
+  {"id":"rtl.typedef.field.of.generic.type","method":"textDocument/typeDefinition","file":"NavRtl.pas","at":"d_fitems","has":["System.Generics.Collections.pas:"],"view":"locations","count":1},
+  {"id":"rtl.typedef.local.object","method":"textDocument/typeDefinition","file":"NavRtl.pas","at":"d_lowner","has":["NavRtl.pas:${line:d_towner}:${col:d_towner}-"],"view":"locations","count":1},
+  {"id":"rtl.creations.exact.class","method":"pastree/findCreations","file":"NavRtl.pas","at":"d_titem","has":["\"line\":${line:c_titem.first},\"col\":${col:c_titem.first},\"len\":5,\"kind\":\"creation\"","\"line\":${line:c_titem.second},\"col\":${col:c_titem.second},\"len\":5,\"kind\":\"creation\""]},
+  {"id":"rtl.creations.not.a.type.argument","method":"pastree/findCreations","file":"NavRtl.pas","at":"d_titem","has":["\"kind\":\"creation\""],"hasNot":["\"line\":${line:x_objlist_create},"],"xfail":"TObjectList<TItem>.Create(True) is listed as a creation of TItem, on the type argument"},
+  {"id":"rtl.creations.own.constructor","method":"pastree/findCreations","file":"NavRtl.pas","at":"d_towner","has":["\"line\":${line:c_towner.only},\"col\":${col:c_towner.only},\"len\":6,\"kind\":\"creation\""]},
+  {"id":"rtl.creations.exception.raise","method":"pastree/findCreations","file":"NavRtl.pas","at":"d_enaverror","has":["\"line\":${line:u_enaverror.raise},\"col\":${col:u_enaverror.raise},\"len\":9,\"kind\":\"creation\""]},
+  {"id":"rtl.destructions.free","method":"pastree/findDestructions","file":"NavRtl.pas","at":"d_towner","has":["\"line\":${line:f_towner.free},\"col\":${col:f_towner.free},\"len\":6,\"kind\":\"destruction\""]},
+  {"id":"rtl.destructions.freeandnil","method":"pastree/findDestructions","file":"NavRtl.pas","at":"d_titem","has":["\"line\":${line:f_titem.freeandnil},\"col\":${col:f_titem.freeandnil},\"len\":6,\"kind\":\"destruction\""]},
+  {"id":"rtl.destructions.destroy.library.class","method":"pastree/findDestructions","file":"NavRtl.pas","at":"x_tstringlist","has":["\"line\":${line:f_tstringlist.destroy},\"col\":${col:f_tstringlist.destroy},\"len\":8,\"kind\":\"destruction\""]},
+  {"id":"rtl.assignments.object.variable","method":"pastree/findAssignments","file":"NavRtl.pas","at":"d_lstrings","has":["\"kind\":\"declaration\"","\"kind\":\"assignment\""]}
+ ]
+}

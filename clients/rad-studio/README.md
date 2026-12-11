@@ -992,7 +992,7 @@ What that took, as checked on 2026-09-27 against 13.2 and 12.3 on one machine:
 ## Building and testing
 
 **`build.bat` at the repository root builds everything** - server, this
-package for each IDE of the version, all five harnesses (Win32, and Win64 as
+package for each IDE of the version, all seven harnesses (Win32, and Win64 as
 well whenever the Win64 package is built) - and, with `--test`, runs the
 harnesses (`release.bat` always passes it; a local rebuild skips the wait). That is the
 intended way,
@@ -1387,7 +1387,13 @@ what lets `tests/` drive them against a real server outside the IDE:
   navigation over `tests/fixtures/`, lazy restart), and `LspProjectSmoke`
   (this package's own `.dproj` plus the IDE source paths - the check that the
   `initializationOptions` harvest actually resolves `TActionList`,
-  `IOTAWizard` and the project's own types). `VersionSmoke` needs nothing at
+  `IOTAWizard` and the project's own types). `LspAuditSmoke` runs the
+  scenarios of `tests/audit/` - requests at marked positions of small
+  projects, held against what the compiler does with them; a case the server
+  gets wrong stays there as a known lie (`xfail`) until it is fixed
+  (`tests/audit/README.md`). `PluginLogicAudit` does the same for the
+  package's IDE-free units - what is painted and linked after an edit - with
+  its own known lies. `VersionSmoke` needs nothing at
   all - no server, no fixtures - and does three jobs: it pins `CompareVersions`
   (including the `0.10.0` vs `0.9.0` case plain string comparison gets wrong),
   it pins `PasLsp.SourceText` (the BOM rules, and "does this file hold the

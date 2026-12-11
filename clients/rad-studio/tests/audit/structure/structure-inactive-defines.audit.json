@@ -1,0 +1,22 @@
+{
+  "project": "StructApp.dpr",
+  "platform": "Win32",
+  "init": {"defines":["STRUCT_PROJECT_DEFINE","DEBUG","COND_OFF"]},
+  "open": ["StructCond.pas"],
+  "cases": [
+    {"id":"project-define.debug","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","hasNot":["{@d26} comment"]},
+    {"id":"project-define.custom","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@l33} comment"],"hasNot":["{@d33} comment"]},
+    {"id":"project-define.makes-the-ifdef-branch-live","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@l3} comment","{@l3c} comment","{@d3b} comment"],"hasNot":["{@d3} comment","{@d3a} comment"]},
+    {"id":"project-define.define-in-the-now-live-branch-counts","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","hasNot":["{@d3d} comment"]},
+    {"id":"project-define.if-not-defined","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@l4} comment","{@d4b} comment"],"hasNot":["{@d4a} comment"]},
+    {"id":"project-define.if-defined.first-branch","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@l5} comment","{@d5b} comment","{@d5c} comment"],"hasNot":["{@d5a} comment"]},
+    {"id":"project-define.undef-in-the-unit-removes-it","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@d32} comment"],"hasNot":["{@l31} comment"]},
+    {"id":"project-define.the-rest-is-unchanged","method":"textDocument/semanticTokens/full","file":"StructCond.pas","view":"tokens","has":["{@d1} comment","{@d2} comment","{@d30} comment"],"hasNot":["{@l1} comment","{@l2} comment","{@l30} comment","{@l35} comment"]},
+    {"id":"defines-at.project-defines","method":"pastree/definesAt","file":"StructCond.pas","at":"l0","has":["\"name\":\"DEBUG\",\"origin\":\"project\",\"active\":true","\"name\":\"STRUCT_PROJECT_DEFINE\",\"origin\":\"project\",\"active\":true","\"name\":\"COND_OFF\",\"origin\":\"project\",\"active\":true","\"name\":\"COND_ON\",\"origin\":\"unit\""]},
+    {"id":"defines-at.project-define.redefined-by-the-unit","method":"pastree/definesAt","file":"StructCond.pas","at":"l31","has":["\"line\":${line:defOff},\"col\":10,\"name\":\"COND_OFF\",\"origin\":\"unit\",\"active\":true"],"hasNot":["\"name\":\"COND_OFF\",\"origin\":\"project\""]},
+    {"id":"defines-at.project-define.undefined-by-the-unit","method":"pastree/definesAt","file":"StructCond.pas","at":"l35","has":["\"name\":\"DEBUG\",\"origin\":\"project\""],"hasNot":["\"name\":\"COND_OFF\""]},
+    {"id":"defines-at.project-define.in-another-unit","method":"pastree/definesAt","file":"StructCond2.pas","at":"l0","has":["\"name\":\"COND_OFF\",\"origin\":\"project\"","\"name\":\"DEBUG\",\"origin\":\"project\""],"hasNot":["\"name\":\"COND_ON\""]},
+    {"id":"defines-at.define-of-the-now-live-branch","method":"pastree/definesAt","file":"StructCond.pas","at":"d3d","has":["\"line\":${line:defDead},\"col\":12,\"name\":\"COND_DEAD_DEFINE\",\"origin\":\"unit\",\"active\":true"]},
+    {"id":"find-defines.project-rows","method":"pastree/findDefines","file":"StructCond.pas","has":["\"name\":\"DEBUG\",\"origin\":\"project\",\"active\":true","\"name\":\"STRUCT_PROJECT_DEFINE\",\"origin\":\"project\",\"active\":true","\"name\":\"COND_DEAD_DEFINE\",\"origin\":\"unit\",\"active\":true"]}
+  ]
+}

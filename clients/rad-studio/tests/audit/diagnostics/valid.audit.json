@@ -1,0 +1,8 @@
+{"project":"ValidApp.dpr","rtl":true,"open":["ValidGenerics.pas","ValidTypes.pas","ValidClasses.pas","ValidStmts.pas","ValidLow.pas","ValidApp.dpr"],"cases": [
+   {"id":"generics.no-diagnostic","diagnostics":"ValidGenerics.pas","count":0},
+   {"id":"types.only-w1050","diagnostics":"ValidTypes.pas","has":["${line:w1050}:${col:w1050}-${line:w1050}:27 S2 W1050"],"count":1},
+   {"id":"classes.no-diagnostic","diagnostics":"ValidClasses.pas","count":0},
+   {"id":"statements.no-diagnostic","diagnostics":"ValidStmts.pas","count":0},
+   {"id":"low-level.no-diagnostic","diagnostics":"ValidLow.pas","count":0},
+   {"id":"program.no-diagnostic","diagnostics":"ValidApp.dpr","count":0}
+  ]}

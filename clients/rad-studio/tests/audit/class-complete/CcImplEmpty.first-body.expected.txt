@@ -1,0 +1,35 @@
+unit CcImplEmpty;
+
+// Class completion into an implementation section that holds no body yet:
+// the new block goes after the last body, before the final end.
+
+interface
+
+type
+  TShapeless = class
+  public
+    Value: Integer;
+    {@m}procedure First;
+    
+  end;
+
+procedure Touch(A: TShapeless);
+
+{@cutimpl}implementation
+
+procedure Touch(A: TShapeless);
+begin
+  A.Value := 0;
+end;
+
+{ TShapeless }
+
+procedure TShapeless.First;
+begin
+  
+end;
+
+end.
+
+<<provider: pastree/classComplete: 1 to implement, 0 member edit(s) in TShapeless>>
+<<caret: 29:3>>

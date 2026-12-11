@@ -156,7 +156,7 @@ set TESTOUT=%PLUGIN%\tests\out
 set TESTOUT64=%PLUGIN%\tests\out64
 set DCU32=%CD%\out\dcu\%BDSVER%\win32
 set DCU64=%CD%\out\dcu\%BDSVER%\win64
-set HARNESSES=VersionSmoke LspTextSmoke LspTransportSmoke LspClientSmoke LspProjectSmoke
+set HARNESSES=VersionSmoke LspTextSmoke LspTransportSmoke LspClientSmoke LspProjectSmoke LspAuditSmoke PluginLogicAudit
 set "LBUILD64="
 for %%P in (%BDSPLATFORMS%) do if /i "%%P"=="win64" set "LBUILD64=1"
 if not exist out mkdir out
@@ -223,7 +223,7 @@ if defined LBUILD64 (
   )
 )
 
-rem -- 4. run them. VersionSmoke and LspTextSmoke need nothing; the other three
+rem -- 4. run them. VersionSmoke, LspTextSmoke and PluginLogicAudit need nothing; the other four
 rem       take the server path as argv[1] -- passed explicitly rather than
 rem       relying on their relative default, so a broken default cannot
 rem       silently pass here. Only with --test - see the header.

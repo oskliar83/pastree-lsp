@@ -106,7 +106,7 @@ would be silent rather than a compile error.
 build.bat --test
 ```
 
-Builds the server, the package for each IDE of the chosen version, and the five
+Builds the server, the package for each IDE of the chosen version, and the seven
 harnesses - Win32, plus Win64 whenever the Win64 package is built - and with
 `--test` runs them. **Verifying a change means `--test`, and it must end with
 `all built, all harnesses passed`; anything else is a real failure.** Without

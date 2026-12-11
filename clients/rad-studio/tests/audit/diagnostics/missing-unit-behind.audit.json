@@ -1,0 +1,4 @@
+{"project":"MissApp.dpr","rtl":true,"init":{"undeclaredBehindMissingUnits":true},"open":["MissUnit.pas"],"cases": [
+   {"id":"behind.f2613-unchanged","diagnostics":"MissUnit.pas","has":["${line:gone}:${col:gone}-${line:gone}:28 S1 F2613"]},
+   {"id":"behind.e2003-reported","diagnostics":"MissUnit.pas","has":["${line:maybe}:${col:maybe}-${line:maybe}:49 S1 E2003 Undeclared identifier: 'DeclaredByTheMissingUnit'"]}
+  ]}

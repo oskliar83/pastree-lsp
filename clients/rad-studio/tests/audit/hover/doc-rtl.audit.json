@@ -1,0 +1,13 @@
+{
+ "project": "HoverApp.dpr",
+ "platform": "Win32",
+ "rtl": true,
+ "cases": [
+  { "id": "rtl.result.generic-array", "method": "textDocument/hover", "file": "HvDoc.pas", "at": "g_res1", "view": "hover", "has": [  "code=function Res1(A: TArray<Integer>): TArray<string>\n",  "typeSpans=[18,6,25,7,36,6,43,6]\n" ] },
+  { "id": "rtl.result.nested-generic-array", "method": "textDocument/hover", "file": "HvDoc.pas", "at": "g_res3", "view": "hover", "has": [  "code=function Res3(A: Integer): TArray<TArray<Integer>>\n" ] },
+  { "id": "rtl.constructor.inherited-from-tobject", "method": "textDocument/hover", "file": "HvDoc.pas", "at": "t_ctor", "view": "hover", "has": [  "code=constructor TObject.Create\n",  "overloads=0\n",  "System.pas" ] },
+  { "id": "rtl.intrinsic.links-to-system", "method": "textDocument/hover", "file": "HvDoc.pas", "at": "t_len", "view": "hover", "has": [  "code=function System.Length(",  "builtin=true",  "System.pas\n",  "note=System built-in\n" ] },
+  { "id": "rtl.constructor.own-hides-tobject", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "m_ctor", "view": "hover", "has": [  "code=constructor TBase.Create(const AName: string)\n",  "overloads=0\n" ] },
+  { "id": "rtl.class-with-interfaces.size", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TWithTwoIntf", "view": "hover", "has": [  "sizeOf=4\n",  "instanceSize=28\n" ] }
+ ]
+}

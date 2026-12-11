@@ -1,0 +1,29 @@
+{
+ "project": "HoverApp.dpr",
+ "platform": "Win32",
+ "rtl": true,
+ "open": [
+  "HvInfer.pas"
+ ],
+ "cases": [
+  { "id": "infer.a_pinc", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "a_pinc", "view": "hover", "has": [  "code=var APInc: PByte\n",  "kind=variable" ] },
+  { "id": "infer.a_pdiff", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "a_pdiff", "view": "hover", "has": [  "code=var APDiff: Integer\n",  "kind=variable" ] },
+  { "id": "infer.n_pos", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "n_pos", "view": "hover", "has": [  "code=var NPos: Integer\n",  "kind=variable" ] },
+  { "id": "infer.n_int", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "n_int", "view": "hover", "has": [  "code=var NInt: Extended\n",  "kind=variable" ] },
+  { "id": "infer.n_frac", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "n_frac", "view": "hover", "has": [  "code=var NFrac: Extended\n",  "kind=variable" ] },
+  { "id": "infer.n_sqrt", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "n_sqrt", "view": "hover", "has": [  "code=var NSqrt: Extended\n",  "kind=variable" ] },
+  { "id": "infer.n_upcase", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "n_upcase", "view": "hover", "has": [  "code=var NUpCase: WideChar\n",  "kind=variable" ] },
+  { "id": "infer.s_create", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_create", "view": "hover", "has": [  "code=var SCreate: TThing\n",  "kind=variable" ] },
+  { "id": "infer.s_clsref", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_clsref", "view": "hover", "has": [  "code=var SClsRef: TThing\n",  "kind=variable" ] },
+  { "id": "infer.s_gen_arr", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_gen_arr", "view": "hover", "has": [  "code=var SGenArr: TArray<Byte>\n",  "kind=variable" ] },
+  { "id": "infer.s_box_new", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_box_new", "view": "hover", "has": [  "code=var SBoxNew: TBox<TPoint2>\n",  "kind=variable" ] },
+  { "id": "infer.s_box_fld", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_box_fld", "view": "hover", "has": [  "code=var SBoxFld: TPoint2\n",  "kind=variable" ] },
+  { "id": "infer.s_dyn", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_dyn", "view": "hover", "has": [  "code=var SDyn: TArray<string>\n",  "kind=variable" ] },
+  { "id": "infer.s_dyn_el", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_dyn_el", "view": "hover", "has": [  "code=var SDynEl: string\n",  "kind=variable" ] },
+  { "id": "infer.s_chain", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_chain", "view": "hover", "has": [  "code=var SChain: TThing\n",  "kind=variable" ] },
+  { "id": "infer.s_chain2", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_chain2", "view": "hover", "has": [  "code=var SChain2: Integer\n",  "kind=variable" ] },
+  { "id": "infer.s_arr_ctor", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_arr_ctor", "view": "hover", "has": [  "code=var SArrCtor: TArray<Integer>\n",  "kind=variable" ] },
+  { "id": "infer.in_strs", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "in_strs", "view": "hover", "has": [  "code=var InStrs: string\n",  "kind=variable" ] },
+  { "id": "infer.use.class", "method": "textDocument/hover", "file": "HvInfer.pas", "at": "s_use_create", "view": "hover", "has": [  "code=var SCreate: TThing\n",  "line=${line:s_create}\n" ] }
+ ]
+}

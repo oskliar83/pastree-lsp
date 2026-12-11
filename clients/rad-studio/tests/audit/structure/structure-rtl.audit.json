@@ -1,0 +1,33 @@
+{
+  "project": "StructApp.dpr",
+  "platform": "Win32",
+  "rtl": true,
+  "open": ["StructRtl.pas"],
+  "cases": [
+    {"id":"rtl-if.baseline","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","hasNot":["{@l0} comment"]},
+    {"id":"rtl-if.declared-unit-name-System","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d1} comment"],"hasNot":["{@l1} comment"],"xfail":"Declared(System): the $ELSE branch is analyzed and the true one is grey; dcc 37.0 compiles the branch at the l marker (a garbage token there is a compile error, one at the d marker is not)"},
+    {"id":"rtl-if.unit-qualified-SizeOf","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d2} comment"],"hasNot":["{@l2} comment"],"xfail":"System.SizeOf(Integer) = 4: the $ELSE branch is analyzed and the true one is grey; dcc 37.0 compiles the branch at the l marker (a garbage token there is a compile error, one at the d marker is not)"},
+    {"id":"rtl-if.sizeof-TGUID","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d3} comment"],"hasNot":["{@l3} comment"]},
+    {"id":"rtl-if.declared-TObject-plain-and-qualified","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d4} comment"],"hasNot":["{@l4} comment"]},
+    {"id":"rtl-if.sizeof-TMethod","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d5} comment"],"hasNot":["{@l5} comment"]},
+    {"id":"rtl-if.qualified-MaxInt","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d6} comment"],"hasNot":["{@l6} comment"]},
+    {"id":"rtl-if.sizeof-TTextRec","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d7} comment"],"hasNot":["{@l7} comment"]},
+    {"id":"rtl-if.ord-high-of-rtl-enum","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d8} comment"],"hasNot":["{@l8} comment"]},
+    {"id":"rtl-if.sizeof-class-reference-is-pointer","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d9} comment"],"hasNot":["{@l9} comment"]},
+    {"id":"rtl-if.declared-unknown-name-is-false","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d10} comment"],"hasNot":["{@l10} comment"]},
+    {"id":"rtl-if.sizeof-TVarData","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d11} comment"],"hasNot":["{@l11} comment"]},
+    {"id":"rtl-if.qualified-RTLVersion","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d12} comment"],"hasNot":["{@l12} comment"]},
+    {"id":"rtl-token.ancestor-class","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["${line:ancestor}:${col:ancestor} TInterfacedObject class"],"hasNot":["${line:ancestor}:${col:ancestor} TInterfacedObject class ["]},
+    {"id":"rtl-token.field-type-class","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["${line:fieldType}:${col:fieldType} TObject class"],"hasNot":["${line:fieldType}:${col:fieldType} TObject class ["]},
+    {"id":"rtl-token.field-type-record","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["${line:recordType}:${col:recordType} TGUID struct"],"hasNot":["${line:recordType}:${col:recordType} TGUID struct ["]},
+    {"id":"rtl-token.class-of-target","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["${line:classOf}:${col:classOf} TObject class"],"hasNot":["${line:classOf}:${col:classOf} TObject class ["]},
+    {"id":"rtl-token.inherited-constructor","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["${line:inheritedCreate}:${col:inheritedCreate} Create method"],"hasNot":["${line:inheritedCreate}:${col:inheritedCreate} Create method ["]},
+    {"id":"rtl-token.class-as-qualifier","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["${line:classCall}:${col:classCall} TObject class"],"hasNot":["${line:classCall}:${col:classCall} TObject class ["]},
+    {"id":"rtl-token.constructor-call","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["${line:rtlMethod}:${col:rtlMethod} Create method"],"hasNot":["${line:rtlMethod}:${col:rtlMethod} Create method ["]},
+    {"id":"rtl-token.class-method-on-instance","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["${line:rtlClassMethod}:${col:rtlClassMethod} ClassName method"],"hasNot":["${line:rtlClassMethod}:${col:rtlClassMethod} ClassName method ["]},
+    {"id":"rtl-token.local-var-type","method":"textDocument/semanticTokens/full","file":"StructTok.pas","view":"tokens","has":["${line:rtlObject}:${col:rtlObject} TObject class"],"hasNot":["${line:rtlObject}:${col:rtlObject} TObject class ["]},
+    {"id":"rtl-token.exception-ancestor","method":"textDocument/semanticTokens/full","file":"StructTok.pas","view":"tokens","has":["${line:rtlAncestor}:${col:rtlAncestor} TObject class"],"hasNot":["${line:rtlAncestor}:${col:rtlAncestor} TObject class ["]},
+    {"id":"rtl-token.attribute-ancestor","method":"textDocument/semanticTokens/full","file":"StructTok.pas","view":"tokens","has":["${line:attrBase}:${col:attrBase} TCustomAttribute class"],"hasNot":["${line:attrBase}:${col:attrBase} TCustomAttribute class ["]},
+    {"id":"rtl-token.inherited-constructor-through-user-class","method":"textDocument/semanticTokens/full","file":"StructTok.pas","view":"tokens","has":["${line:rtlCreate}:${col:rtlCreate} Create method"],"hasNot":["${line:rtlCreate}:${col:rtlCreate} Create method ["]}
+  ]
+}

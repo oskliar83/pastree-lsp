@@ -1,0 +1,34 @@
+unit CcImplUses;
+
+// Class completion into an implementation section that holds only a uses
+// clause and a constant: the first body goes after them.
+
+interface
+
+type
+  TShapeless = class
+  public
+    Value: Integer;
+    {@m}procedure First;
+    
+  end;
+
+implementation
+
+uses
+  CcFree;
+
+const
+  cLimit = 3;
+
+{ TShapeless }
+
+procedure TShapeless.First;
+begin
+  
+end;
+
+end.
+
+<<provider: pastree/classComplete: 1 to implement, 0 member edit(s) in TShapeless>>
+<<caret: 28:3>>

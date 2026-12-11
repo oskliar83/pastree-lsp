@@ -1,0 +1,6 @@
+{"project":"ValidRtlApp.dpr","rtl":true,"open":["ValidRtl.pas","ValidSyntax.pas","ValidMisc.pas","ValidRtlApp.dpr"],"cases": [
+   {"id":"rtl.no-diagnostic","diagnostics":"ValidRtl.pas","count":0},
+   {"id":"syntax.four-messages-no-error","diagnostics":"ValidSyntax.pas","has":["${line:rtti}:${col:rtti}-","S2 W1055","${line:n1}:${col:n1}-${line:n1}:16 S3 H2077","${line:n2}:${col:n2}-${line:n2}:13 S3 H2077","${line:n3}:${col:n3}-${line:n3}:17 S3 H2077"],"hasNot":[" S1 "],"count":4},
+   {"id":"misc.only-w1050","diagnostics":"ValidMisc.pas","has":["${line:w1050}:${col:w1050}-${line:w1050}:","S2 W1050"],"count":1},
+   {"id":"program.no-diagnostic","diagnostics":"ValidRtlApp.dpr","count":0}
+  ]}
