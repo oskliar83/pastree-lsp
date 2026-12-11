@@ -2395,15 +2395,23 @@ begin
           LSig.Params := SplitParamLabels(LInfo.Targets[LIdx].ParamsText);
         Result.Signatures[LIdx] := LSig;
       end;
-      // Prefer the first overload that still has a parameter for the
-      // argument being typed; the first one otherwise.
+      // The overload the library chose (TPasCallInfo.ActiveTarget, PasTree
+      // 0.256.10: the analysis' binding of a complete call, the best fit for
+      // the arguments typed so far otherwise). Where it names none, the first
+      // overload that still has a parameter for the argument being typed;
+      // the first one otherwise. Counting alone showed `Add(Integer)` over
+      // `Add('text'`.
       Result.ActiveSignature := 0;
-      for LIdx := 0 to High(Result.Signatures) do
-        if Length(Result.Signatures[LIdx].Params) > LInfo.ArgIndex then
-        begin
-          Result.ActiveSignature := LIdx;
-          Break;
-        end;
+      if (LInfo.ActiveTarget >= 0) and
+         (LInfo.ActiveTarget <= High(Result.Signatures)) then
+        Result.ActiveSignature := LInfo.ActiveTarget
+      else
+        for LIdx := 0 to High(Result.Signatures) do
+          if Length(Result.Signatures[LIdx].Params) > LInfo.ArgIndex then
+          begin
+            Result.ActiveSignature := LIdx;
+            Break;
+          end;
       // AN INTRINSIC'S ARGUMENT IS NOT ITS ENTRY BY POSITION: a leading file
       // group (`[var F: Text;] Args`) is in play only when the first argument
       // is a file (CallFirstArgIsFile) - `Writeln(S, I)` writes S - and a

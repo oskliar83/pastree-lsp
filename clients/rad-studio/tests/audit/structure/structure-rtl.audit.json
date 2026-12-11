@@ -5,8 +5,8 @@
   "open": ["StructRtl.pas"],
   "cases": [
     {"id":"rtl-if.baseline","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","hasNot":["{@l0} comment"]},
-    {"id":"rtl-if.declared-unit-name-System","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d1} comment"],"hasNot":["{@l1} comment"],"xfail":"Declared(System): the $ELSE branch is analyzed and the true one is grey; dcc 37.0 compiles the branch at the l marker (a garbage token there is a compile error, one at the d marker is not)"},
-    {"id":"rtl-if.unit-qualified-SizeOf","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d2} comment"],"hasNot":["{@l2} comment"],"xfail":"System.SizeOf(Integer) = 4: the $ELSE branch is analyzed and the true one is grey; dcc 37.0 compiles the branch at the l marker (a garbage token there is a compile error, one at the d marker is not)"},
+    {"id":"rtl-if.declared-unit-name-System","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d1} comment"],"hasNot":["{@l1} comment"]},
+    {"id":"rtl-if.unit-qualified-SizeOf","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d2} comment"],"hasNot":["{@l2} comment"]},
     {"id":"rtl-if.sizeof-TGUID","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d3} comment"],"hasNot":["{@l3} comment"]},
     {"id":"rtl-if.declared-TObject-plain-and-qualified","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d4} comment"],"hasNot":["{@l4} comment"]},
     {"id":"rtl-if.sizeof-TMethod","method":"textDocument/semanticTokens/full","file":"StructRtl.pas","view":"tokens","has":["{@d5} comment"],"hasNot":["{@l5} comment"]},

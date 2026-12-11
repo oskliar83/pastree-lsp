@@ -36,8 +36,8 @@
   { "id": "size.TWithVirtual", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TWithVirtual", "view": "hover", "has": [  "sizeOf=8\n",  "sizeOfMin=false",  "instanceSize=24\n",  "instanceSizeMin=false",  "InstanceSize: 24_",  "enumCount=-1\n",  "line=${line:TWithVirtual}\n" ] },
   { "id": "size.TPackedFields", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TPackedFields", "view": "hover", "has": [  "sizeOf=8\n",  "sizeOfMin=false",  "instanceSize=40\n",  "instanceSizeMin=false",  "InstanceSize: 40_",  "enumCount=-1\n",  "line=${line:TPackedFields}\n" ] },
   { "id": "size.TClassRef", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TClassRef", "view": "hover", "has": [  "sizeOf=8\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 8",  "enumCount=-1\n",  "line=${line:TClassRef}\n" ] },
-  { "id": "size.TGenClsByte", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TGenClsByte", "view": "hover", "has": [  "sizeOf=8\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 8",  "enumCount=-1\n",  "line=${line:TGenClsByte}\n" ] },
-  { "id": "size.TGenClsI64", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TGenClsI64", "view": "hover", "has": [  "sizeOf=8\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 8",  "enumCount=-1\n",  "line=${line:TGenClsI64}\n" ] },
+  { "id": "size.TGenClsByte", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TGenClsByte", "view": "hover", "has": [  "sizeOf=8\n",  "sizeOfMin=false",  "instanceSize=24\n",  "_SizeOf: 8",  "enumCount=-1\n",  "line=${line:TGenClsByte}\n" ] },
+  { "id": "size.TGenClsI64", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TGenClsI64", "view": "hover", "has": [  "sizeOf=8\n",  "sizeOfMin=false",  "instanceSize=32\n",  "_SizeOf: 8",  "enumCount=-1\n",  "line=${line:TGenClsI64}\n" ] },
   { "id": "size.TRecByteInt64", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TRecByteInt64", "view": "hover", "has": [  "sizeOf=16\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 16",  "enumCount=-1\n",  "line=${line:TRecByteInt64}\n" ] },
   { "id": "size.TEnumBig", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TEnumBig", "view": "hover", "has": [  "sizeOf=2\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 2",  "enumCount=260\n",  "Count: 260_",  "line=${line:TEnumBig}\n" ] },
   { "id": "size.TSet65", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TSet65", "view": "hover", "has": [  "sizeOf=9\n",  "sizeOfMin=false",  "instanceSize=-1\n",  "_SizeOf: 9",  "enumCount=-1\n",  "line=${line:TSet65}\n" ] },
@@ -51,7 +51,7 @@
   { "id": "size.use.record", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "useRec", "view": "hover", "has": [  "sizeOf=16\n",  "code=type TRecByteInt64 = record\n",  "line=${line:TRecByteInt64}\n" ] },
   { "id": "size.use.class", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "useCls", "view": "hover", "has": [  "sizeOf=8\n",  "instanceSize=48\n",  "code=type TDerived2 = class(TDerived)\n" ] },
   { "id": "size.use.builtin", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "useInteger", "view": "hover", "has": [  "sizeOf=4\n",  "builtin=true",  "code=type System.Integer = -2147483648..2147483647\n" ] },
-  { "id": "size.alias.generic.class", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TGenClsI64", "view": "hover", "has": [  "sizeOf=8\n",  "instanceSize=32\n" ], "xfail": "sizeOf alone: no instanceSize for an alias of an instantiated generic class" },
+  { "id": "size.alias.generic.class", "method": "textDocument/hover", "file": "HvSizes.pas", "at": "TGenClsI64", "view": "hover", "has": [  "sizeOf=8\n",  "instanceSize=32\n" ] },
   { "id": "const.sizeof-pointer.win64", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "c_sizeptr", "view": "hover", "has": [  "CSizePtr = SizeOf(Pointer) (8, $08)" ] }
  ]
 }
