@@ -155,7 +155,7 @@ begin
   {@braceComment}{ TWidget in a brace comment }
   if {@beforeString}AName =
     {@inString}'TWidget' then
-    Result := Length(AName) + Ord(kdSome) + Ord(StructTok.{@unitQualEnum}kdNone);
+    Result := Length(AName) + Ord(kdSome) + Ord({@unitQualEnumUnit}StructTok.{@unitQualEnum}kdNone);
   LI := LW;
   LI.{@intfCall}Act;
   Result := Result + LW.{@helperCall}Twice + {@castBuiltin}Integer(LW.{@propUse}Kind);

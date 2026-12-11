@@ -32,7 +32,7 @@
     {"id":"with.single-statement.nothing-typed","method":"textDocument/completion","file":"CcScope.pas","at":"free","type":"with GRec do |","view":"completion","has":[" RecX | "," RecName | "," AFree | "],"xfail":"the members of GRec are missing when nothing is typed after `do` (they are there after one letter, and inside begin..end)"},
     {"id":"with.single-statement.next-line","method":"textDocument/completion","file":"CcScope.pas","at":"free","type":"with GOtherVar do\n    |","view":"completion","has":[" OtherX | "," OtherY | "],"xfail":"the members of GOtherVar are missing on the line after `with .. do`"},
     {"id":"on-E-do","method":"textDocument/completion","file":"CcScope.pas","at":"on","view":"completion","has":[" E | 6 | "," LLocal | "]},
-    {"id":"on-E-do.detail-is-the-class","method":"textDocument/completion","file":"CcScope.pas","at":"on","view":"completion","has":[" E | 6 | : EBaseError"],"xfail":"the row of E has no detail (every other variable shows its type)"},
+    {"id":"on-E-do.detail-is-the-class","method":"textDocument/completion","file":"CcScope.pas","at":"on","view":"completion","has":[" E | 6 | : EBaseError"]},
     {"id":"goto.labels-only","method":"textDocument/completion","file":"CcScope.pas","at":"free","type":"goto |","view":"completion","has":[" LblOne | "],"count":1},
     {"id":"label.not-a-statement-item","method":"textDocument/completion","file":"CcScope.pas","at":"free","view":"completion","hasNot":[" LblOne | "]},
     {"id":"shadow.local-over-field-over-global","method":"textDocument/completion","file":"CcScope.pas","at":"run","view":"completion","has":[" Shadow | 6 | : Byte"],"hasNot":[" Shadow | 5 | "," Shadow | 6 | : string"]},

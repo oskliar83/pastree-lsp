@@ -7854,6 +7854,21 @@ begin
   if (LFirst < 0) or (LLast < LFirst)
     or (LLast > High(ATree.Source.Visible)) then
     Exit;
+  // A class routine (`class procedure`, `class operator`...): the routine
+  // node starts at its head word, and the `class` before it is not in the
+  // node - but it opens the declaration, as `procedure` opens a plain one.
+  if (AEntry.Kind = okRoutine) and StartsText('class ', AEntry.Head)
+    and (LFirst > 0) and ATree.Source.VisibleTextEquals(LFirst - 1, 'class')
+  then
+    Dec(LFirst);
+  // A program's or library's main block: the parser ends the node at its
+  // last statement, the `end` that closes it (before the final `.`) is the
+  // module's. The block runs to that `end`.
+  if (AEntry.Kind = okSection) and (AEntry.Head = 'begin')
+    and (ATree.Nodes[AEntry.Node].Kind = nkBlock)
+    and (LLast < High(ATree.Source.Visible))
+    and ATree.Source.VisibleTextEquals(LLast + 1, 'end') then
+    Inc(LLast);
   LV1 := ATree.Source.Visible[LFirst];
   LV2 := ATree.Source.Visible[LLast];
   if (LV1.FileId <> LV2.FileId) or (LV1.FileId < 0)
@@ -11564,6 +11579,85 @@ var
   LTarget: TPasNavTarget;
   LHit: TPasRefHit;
   LX: TSemaXType;
+  LIdent: TPasNavIdent;
+
+  function IsGenericParamX(const AX: TSemaXType): Boolean;
+  var
+    LM: TPasSemaModel;
+  begin
+    Result := False;
+    if (AX.UnitId = NIL_SYM) or (AX.Sym = NIL_SYM) then
+      Exit;
+    LM := FProject.Model(AX.UnitId);
+    Result := (LM <> nil) and (AX.Sym >= 0) and (AX.Sym < LM.SymCount)
+      and (LM.Symbols[AX.Sym].Kind = skGenericParam);
+  end;
+
+  // The type of the expression at ANode (model AMid) as far as symbols
+  // carry it: a name's declared type, a member's closed over the
+  // instantiation its base's type is (SubstX), a call's its callee's. XNil
+  // for anything else - a cast, an index, an operator - and for a type name.
+  function UseSiteTypeX(AMid, ANode, ADepth: Integer): TSemaXType;
+  var
+    LM: TPasSemaModel;
+    LSymMid, LSymNo, LParent, LBase: Integer;
+    LExt: TPasExtRef;
+    LBaseX: TSemaXType;
+  begin
+    Result.UnitId := NIL_SYM;
+    Result.Sym := NIL_SYM;
+    Result.Inst := NIL_INST;
+    LM := FProject.Model(AMid);
+    if (LM = nil) or (ADepth > 16) or (ANode < 0)
+      or (ANode > High(LM.Tree.Nodes)) then
+      Exit;
+    case LM.Tree.Nodes[ANode].Kind of
+      nkMember:
+        begin
+          // The member's name is the last child; the base the first.
+          LBase := LM.Tree.Nodes[ANode].FirstChild;
+          if LBase = NIL_NODE then
+            Exit;
+          LParent := LM.Tree.Nodes[LBase].NextSibling;
+          while (LParent <> NIL_NODE)
+            and (LM.Tree.Nodes[LParent].NextSibling <> NIL_NODE) do
+            LParent := LM.Tree.Nodes[LParent].NextSibling;
+          if LParent <> NIL_NODE then
+            Result := UseSiteTypeX(AMid, LParent, ADepth + 1);
+          Exit;
+        end;
+      nkCall:
+        Exit(UseSiteTypeX(AMid, LM.Tree.Nodes[ANode].FirstChild, ADepth + 1));
+      nkIdent: ;
+    else
+      Exit;
+    end;
+    LSymMid := AMid;
+    LSymNo := NIL_SYM;
+    if ANode <= High(LM.RefMap) then
+      LSymNo := LM.RefMap[ANode];
+    if (LSymNo = NIL_SYM) and LM.ExtRefMap.TryGetValue(ANode, LExt) then
+    begin
+      LSymMid := LExt.UnitId;
+      LSymNo := LExt.Sym;
+    end;
+    if (LSymNo = NIL_SYM) or (FProject.Model(LSymMid) = nil)
+      or (LSymNo < 0) or (LSymNo >= FProject.Model(LSymMid).SymCount)
+      or (FProject.Model(LSymMid).Symbols[LSymNo].Kind = skType) then
+      Exit;
+    Result := FProject.DeclTypeX(LSymMid, LSymNo);
+    // A member name: closed over its base's instantiation.
+    LParent := LM.Tree.Nodes[ANode].Parent;
+    if (LParent <> NIL_NODE) and (LM.Tree.Nodes[LParent].Kind = nkMember)
+      and (LM.Tree.Nodes[LParent].FirstChild <> ANode) then
+    begin
+      LBaseX := UseSiteTypeX(AMid, LM.Tree.Nodes[LParent].FirstChild,
+        ADepth + 1);
+      if LBaseX.Inst <> NIL_INST then
+        Result := FProject.SubstX(Result, LBaseX.Inst, 0);
+    end;
+  end;
+
 begin
   LPath := DocPathOf(AMsg.Params);
   if (LPath = '') or
@@ -11583,6 +11677,30 @@ begin
   if not FNav.SymbolAt(LMid, LPasLine, LPasCol, LTMid, LSymIdx, LName) then
     Exit(BuildResponse(AMsg.IdJson, 'null'));
   LSym := FProject.Model(LTMid).Symbols[LSymIdx];
+
+  // Route 0: a member whose declared type is a type parameter of its owner
+  // (`FItem: T`, `function Get: T` of TBox<T>), reached through an
+  // instantiation (`LBox.Get` with `LBox: TBox<TFoo>`): the type at THIS use
+  // is the argument, TFoo - where the routes below answer the parameter T
+  // itself (2026-12-11 audit).
+  if (LSym.Kind <> skType) and FNav.IdentAt(LMid, LPasLine, LPasCol, LIdent)
+  then
+  begin
+    LX := UseSiteTypeX(LMid, LIdent.Node, 0);
+    if IsGenericParamX(FProject.DeclTypeX(LTMid, LSymIdx))
+      and (LX.UnitId <> NIL_SYM) and (LX.Sym <> NIL_SYM)
+      and not IsGenericParamX(LX) and FNav.DeclHit(LX.UnitId, LX.Sym, LHit)
+    then
+    begin
+      LogCommand(AMsg.Method, Format(
+        '%s ''%s'' -> %s via the instantiation at the use site',
+        [PosTag(LPath, LPasLine, LPasCol), LName,
+         PosTag(LHit.FilePath, LHit.Line, LHit.Col)]));
+      Exit(BuildResponse(AMsg.IdJson,
+        LocationWithTypes(LHit.FilePath, LHit.Line, LHit.Col,
+          LHit.HiTo - LHit.HiFrom)));
+    end;
+  end;
 
   // Route 1: resolve the declaration's TYPE EXPRESSION node with the very
   // call `definition` uses. That matters because it is the one that reaches
@@ -11811,6 +11929,48 @@ var
     LTokens.Add(LOne);
   end;
 
+  // A token of a fixed legend type for ANode's first token, if it lies in
+  // this file - for the nodes no symbol stands behind.
+  procedure AddRaw(ANode, AType, AMods: Integer);
+  var
+    LVisIdx: Integer;
+    LVis: TPasVisibleToken;
+    LT: TPasToken;
+    LOne: TSemanticToken;
+  begin
+    if (ANode < 0) or (ANode > High(LModel.Tree.Nodes)) then
+      Exit;
+    LVisIdx := LModel.Tree.Nodes[ANode].FirstToken;
+    if (LVisIdx < 0) or (LVisIdx > High(LModel.Tree.Source.Visible)) then
+      Exit;
+    LVis := LModel.Tree.Source.Visible[LVisIdx];
+    if (LVis.FileId <> LFileId) or (LVis.TokenIndex < 0)
+      or (LVis.TokenIndex > High(Stream.Tokens)) then
+      Exit;
+    LT := Stream.Tokens[LVis.TokenIndex];
+    Stream.OffsetToLineCol(LT.Start, LOne.Line, LOne.Col);
+    LOne.Len := LT.Len;
+    LOne.TokenType := AType;
+    LOne.Modifiers := AMods;
+    LTokens.Add(LOne);
+  end;
+
+  // ANode, an nkIdent no map resolves, is a segment of the qualifier that
+  // names the document's OWN unit in a dotted chain (PasTree's
+  // QualifierUnitAt: the qualifier node matched, the unit it names).
+  function OwnUnitQualifier(ANode: Integer): Boolean;
+  var
+    LMatch, LUp: Integer;
+  begin
+    Result := False;
+    if FProject.QualifierUnitAt(LMid, ANode, LMatch) <> LMid then
+      Exit;
+    LUp := ANode;
+    while (LUp <> NIL_NODE) and (LUp <> LMatch) do
+      LUp := LModel.Tree.Nodes[LUp].Parent;
+    Result := LUp = LMatch;
+  end;
+
   // The navigator's answer for the identifier at ANode's token - SymbolAt,
   // the Ctrl+Click resolution, by position, since the node-level resolver
   // is the navigator's private business. Only for nodes neither map knows.
@@ -11980,6 +12140,14 @@ begin
     // 2. references
     for LNode := 0 to High(LModel.Tree.Nodes) do
     begin
+      // `string[10]`: the short string type is one nkStringType node, not an
+      // nkIdent, and its `string` binds to nothing - yet it is the built-in
+      // type the plain `string` beside it is (2026-12-11 audit).
+      if (LModel.Tree.Nodes[LNode].Kind = nkStringType) and OnLine(LNode) then
+      begin
+        AddRaw(LNode, ST_TYPE, SM_DEFAULT_LIBRARY);
+        Continue;
+      end;
       if (LModel.Tree.Nodes[LNode].Kind <> nkIdent) or not OnLine(LNode) then
         Continue;
       LSymIdx := NIL_SYM;
@@ -11994,6 +12162,12 @@ begin
       // carry, a class header's heritage list first of all (`TDog =
       // class(TAnimal)` painted TAnimal in nothing on the first live run,
       // 2026-09-22, while the same name in a field's type coloured).
+      // The unit's own name as a qualifier (`StructTok.TRec` inside
+      // StructTok): another unit's name binds to its `uses` entry (a
+      // skUnitRef, a namespace), the own one to no symbol at all - and the
+      // navigator's SymbolAt answers no symbol for it either.
+      else if OwnUnitQualifier(LNode) then
+        AddRaw(LNode, ST_NAMESPACE, 0)
       else if NavResolve(LNode, LResMid, LResSym) then
         AddIdent(LNode, LResMid, LResSym, False);
     end;

@@ -1076,8 +1076,10 @@ begin
   if AModel.Symbols[ASym].Kind = skRoutine then
     LDecl := DeclOfKinds(AModel, ASym, [nkRoutine])
   else
+    // nkExceptOn: `on E: EFoo do` declares E with the handler's class
+    // (the row of E was bare - 2026-12-11 audit).
     LDecl := DeclOfKinds(AModel, ASym, [nkVarDecl, nkParam, nkPropertyDecl,
-      nkInlineVar, nkConstDecl, nkInlineConst]);
+      nkInlineVar, nkConstDecl, nkInlineConst, nkExceptOn]);
   if LDecl = NIL_NODE then
     Exit;
   LDecl := DeclTypeExprNode(AModel, LDecl);
@@ -1219,7 +1221,18 @@ begin
       end;
     end;
     if XValid(LX) then
-      Result := Result + ': ' + AProject.XTypeText(LX);
+    begin
+      LText := AProject.XTypeText(LX);
+      // A type with no name - an anonymous `record ... end` field of
+      // another unit - has no text of its own; the declaration's does, as
+      // for a field of the edited unit (`Tag: record ... end` read ": "
+      // - 2026-12-11 audit).
+      if (LText = '') and (AProject.Model(AItem.Mid) <> nil)
+        and not AProject.Model(AItem.Mid).Demoted then
+        LText := DeclaredTypeText(AProject.Model(AItem.Mid), AItem.Sym);
+      if LText <> '' then
+        Result := Result + ': ' + LText;
+    end;
   end
   // OVERLAY-declared symbols - the edited file's own locals, params
   // and members, i.e. the rows the user looks at most - have no
@@ -1330,7 +1343,7 @@ begin
           if Result = '' then
           begin
             LDecl := DeclOfKinds(LItemModel, AItem.Sym,
-              [nkVarDecl, nkParam, nkPropertyDecl, nkInlineVar]);
+              [nkVarDecl, nkParam, nkPropertyDecl, nkInlineVar, nkExceptOn]);
             if LDecl <> NIL_NODE then
             begin
               LDecl := DeclTypeExprNode(LItemModel, LDecl);
