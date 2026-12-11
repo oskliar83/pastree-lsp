@@ -2183,7 +2183,7 @@ end;
 /// to the IDE (SynEdit, VirtualTreeView). The visible symptom was Ctrl+Click
 /// answering "no identifier/declaration resolved at cursor" for practically
 /// every type not declared in the project's own units, with the real cause
-/// only in the server log as a wall of F1027 "Unit not found".
+/// only in the server log as a wall of F2613 "Unit not found".
 ///
 /// The two registry values together are exactly the right answer, and for two
 /// distinct reasons: Browsing Path is where the IDE keeps the RTL/VCL/ToolsAPI

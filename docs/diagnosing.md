@@ -28,13 +28,13 @@ in the initializationOptions (`pastree.logUnits` in VS Code) or
 thing that answers "which of several copies on the search path won?". Off by
 default because it is hundreds of lines per rebuild.
 
-## F1027 in a project dcc builds clean
+## F2613 in a project dcc builds clean
 
 Before suspecting the search path, check whether the units carrying the
-F1027 belong to this project at all. Find who names the reported unit's
+F2613 belong to this project at all. Find who names the reported unit's
 importer: if only ANOTHER project of the group does (its `.dpr` lists it),
 the closure took in a file it should not have. On 2026-11-02 that was 24
-F1027 on the client group, every one in a unit of the group's COM server, whose
+F1027 (the row's code until PasTree 0.249) on the client group, every one in a unit of the group's COM server, whose
 `.dpr` was the last buffer opened before the first build and became its
 priority file - and a priority file is loaded whether anything uses it or
 not. Fixed in 0.76.14 (`StartAnalysis`: before there is a closure only the

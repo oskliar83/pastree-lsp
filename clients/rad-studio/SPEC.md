@@ -170,7 +170,7 @@ Path per platform are in none of the above - not in `DCCStrs`, not in
 extra `searchPaths` (and as `libraryPaths`, so the server refuses to rewrite
 them). Its header records why both are needed. The symptom of getting this
 wrong is the quiet one: navigation resolves nothing, with no error, and the
-server log fills with F1027 "Unit not found".
+server log fills with F2613 "Unit not found".
 
 ### Restart on a configuration switch, not at the next request (0.77.0)
 

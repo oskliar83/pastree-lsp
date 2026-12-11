@@ -1490,7 +1490,7 @@ end;
 
 { 4e. A missing DOTTED unit is underlined under its last segment.
 
-  The F1027 anchors on the uses name's node, and a dotted name is an nkMember
+  The F2613 anchors on the uses name's node, and a dotted name is an nkMember
   whose first token is the dot - so the range was one character wide, over
   the '.', and IdentAt found no identifier there to widen it (Alex,
   2026-09-24, `uses System.Classes2`). dcc's own Error Insight underlines the
@@ -2355,7 +2355,7 @@ const
   // ICtor, IPath and IItem are typed by PasTree 0.93.12 over the real RTL
   // (TObject.Create, TArray<T>, TList<T>.GetEnumerator); they stay gaps HERE
   // only because this harness's closure has no System and no
-  // System.Generics.Collections (F1027 in its log), so none of the three
+  // System.Generics.Collections (F2613 in its log), so none of the three
   // declarations their type comes from exists.
   cCases: array[0..14] of array[0..3] of string = (
     ('IStr', 'var IStr :=', 'var IStr: string', ''),

@@ -1573,7 +1573,7 @@ begin
   // the failure this actually has: a plausible-looking number of paths that
   // happen to be the wrong directories (the IDE plugin sent three that did not
   // contain the RTL for months) reads as a healthy configuration right up until
-  // every F1027 in the parse record. Which is exactly why the summary line
+  // every F2613 in the parse record. Which is exactly why the summary line
   // above is NOT part of what logDetail can switch off: turning the detail off
   // must cost you the list, never the counts that say the list is worth
   // asking for.
@@ -1930,7 +1930,7 @@ end;
       wrong place, which no per-request line can reveal.
     - "Which diagnostics does the analysis have?" PublishDiagnostics sends only
       the OPEN documents' to the editor - that is the right scope for squiggles
-      and the wrong one for debugging, because an F1027 on a unit nobody has
+      and the wrong one for debugging, because an F2613 on a unit nobody has
       open is precisely what breaks navigation in the file they do have open.
 
   THE PER-UNIT LINES ARE OFF BY DEFAULT since 2026-08-23, at the user's call:
@@ -2122,7 +2122,7 @@ begin
   end;
   // The whole-closure diagnostic count (open docs get theirs listed by
   // PublishDiagnostics below): a healthy run on a fully-pathed project is
-  // near zero, so a big number here means missing search paths (F1027
+  // near zero, so a big number here means missing search paths (F2613
   // gating) long before any individual click misbehaves.
   var LDiagTotal := 0;
   for var LMi := 0 to FProject.ModelCount - 1 do
@@ -2841,7 +2841,7 @@ end;
   usual session - the edit fires EditorViewModified and goes out on the next
   idle tick, the unit's didOpen with the first-sight sync over a second later
   (1.6 s in the first run on the client group, 2026-09-26): the program is analyzed with
-  the unit a missing import (F1027), then the unit's buffer arrives. Nothing
+  the unit a missing import (F2613), then the unit's buffer arrives. Nothing
   about the closure's documents changes at that point, so no signature shows
   it; this does.
 
@@ -4193,7 +4193,7 @@ end;
   (DiagSeverity) - the object's braces left out of this comment:
     "errors": 2, "warnings": 0, "hints": 5
   publishDiagnostics covers the open documents alone, and a status line
-  saying "no errors" over an F1027 in a unit nobody has open would be wrong
+  saying "no errors" over an F2613 in a unit nobody has open would be wrong
   about the one thing it is for. The same diagnostics the parse record logs,
   counted the same way: one an $I include raises is counted once per unit
   including it. Sent with every publish whose totals differ from the last

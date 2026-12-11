@@ -582,7 +582,13 @@ const
   /// arguments - an older library binds the nearest declaration, and the
   /// hover, Ctrl+Click and Find References silently name the overload the
   /// line does not call; TPasNavigator.OverloadCount (a compile error).
-  cMinPasTreeVersion = '0.231.0';
+  /// 0.255.16 (2026-12-11): a `uses` name with no unit behind it is F2613
+  /// (F1027 stays for an unreadable .dcu and a failed analysis) - an older
+  /// library reports F1027 there, against the documentation and the
+  /// harness; and the parser's depth limit - an older library overflows
+  /// the stack on an expression of some ten thousand terms and takes the
+  /// server down with it.
+  cMinPasTreeVersion = '0.255.16';
 
 /// <summary>
 /// One line naming the product version, the PasTree it was built against, and

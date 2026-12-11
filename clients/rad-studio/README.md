@@ -799,7 +799,7 @@ when the last of them went. The four LSP units are described in "Files";
   This list is not a detail. Getting it wrong is indistinguishable, from the
   editor, from the whole plugin being broken: Ctrl+Click answers "no
   identifier/declaration resolved at cursor" for every type not declared in
-  the project's own units, and the reason - a wall of `F1027 Unit not found` -
+  the project's own units, and the reason - a wall of `F2613 Unit not found` -
   appears only in the server log. That was the state until 2026-08-20, when
   the three hardcoded paths this used to send (`source\rtl`, `source\vcl`,
   `source\ToolsAPI`) turned out not to include the RTL at all: the RTL sources
@@ -1294,7 +1294,7 @@ says, because it fires on every Ctrl+Click. The actual reason is in
 it is worth
 reading before assuming the resolver is at fault:
 
-- `F1027 Unit not found: 'X'` on a `uses` line means the search paths are
+- `F2613 Unit not found: 'X'` on a `uses` line means the search paths are
   wrong, not the analysis: nothing declared in that unit can resolve. Compare
   the `configured: ... paths=N` line against the IDE's Library paths.
 - `'X' at Y(l,c) did not resolve to a source declaration` means the identifier

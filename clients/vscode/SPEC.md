@@ -29,7 +29,7 @@ surface today:
   resolved against the first workspace folder, so a workspace's own
   `.vscode/settings.json` can name it portably. **Without `projectFile` the
   open files are the analysis roots and nothing in their `uses` resolves** -
-  every unit an F1027 - so when the workspace contains a `.dproj` the
+  every unit an F2613 - so when the workspace contains a `.dproj` the
   extension warns at activation and offers the setting (2026-09-03, after a
   live run where the symptom looked like a search-path bug).
 - `ideLibraryPaths` (default on), `ideVersion` - the IDE's Library paths
