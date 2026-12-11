@@ -20,7 +20,8 @@ uses
   CcImplNone in 'CcImplNone.pas',
   CcImplUses in 'CcImplUses.pas',
   CcTabs in 'CcTabs.pas',
-  CcSync in 'CcSync.pas';
+  CcSync in 'CcSync.pas',
+  CcLf in 'CcLf.pas';
 
 type
   TProgramType = class

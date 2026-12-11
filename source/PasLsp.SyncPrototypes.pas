@@ -26,9 +26,26 @@ unit PasLsp.SyncPrototypes;
   A TEXT SPLICE, NOT A RE-EMISSION. The new header keeps the TARGET's own
   keyword line-up and its own name (`TFoo.Bar` in the implementation, `Bar` in
   the class) and takes everything after the name from the SOURCE, exactly as
-  the source spells it: parameter names, attributes, `array of const`, a
-  multi-line list flattened to one. Re-deriving the text from the model
-  instead would quietly reformat code the user did not ask to have reformatted.
+  the source spells it: parameter names, attributes, `array of const`. A
+  multi-line list is flattened to one line, with its `//` comments dropped
+  first (kept, the first one would comment out the rest of the header - E2029),
+  and a header longer than a line dcc reads is broken after a parameter's
+  `;` again (WrapLongHeader). The line ends are the document's own.
+  Re-deriving the text from the model instead would quietly reformat code the
+  user did not ask to have reformatted.
+
+  "IN STEP" MEANS WHAT DCC MEANS, NOT EQUAL TEXT. A pair is left alone - "X is
+  already in step" - when dcc would accept it as it is: the same routine word,
+  and parameter by parameter the same modifier, name and type, the types
+  compared as keys (letter case, comments, unit qualifiers and the unit's own
+  simple aliases `TInt = Integer` do not count), and the same result. The
+  defaults of the declaration do not count either - the body cannot have them.
+  A body that leaves its whole list out (`procedure TFoo.Bar;` over
+  `procedure Bar(A: Integer);`, which dcc accepts) is in step with any
+  declaration of its routine word; pressed on such a body that is NOT in step
+  (the word changed), the answer asks for the list to be written, since the
+  body holds nothing to mirror. Pressed on the declaration, the list is never
+  copied onto such a body: it keeps leaving it out.
 
   WHAT IT DOES NOT MIRROR, deliberately:
 
@@ -46,15 +63,21 @@ unit PasLsp.SyncPrototypes;
     declaration only, so a header copied into the implementation loses them
     (StripDefaults, shared with class completion). The other direction keeps
     whatever the declaration already had - a default the implementation cannot
-    carry is not information the implementation can have destroyed.
+    carry is not information the implementation can have destroyed
+    (ListWithTargetDefaults): a parameter keeps its default when it keeps its
+    name, or its place and type when renamed, and only while every parameter
+    after it has one too (dcc refuses a default before a parameter without
+    one). `var` / `out` parameters and grouped names `A, B: Integer`, which
+    dcc gives no default either, get none.
 
   OVERLOADS ARE REFUSED, not guessed at. Two declarations of one name mean the
   pairing is ambiguous the moment a signature differs - which is precisely
   when this feature is used - and picking the "closest" one is how an edit
   lands on the wrong overload. The refusal names the count, and the user can
-  still edit both sides by hand. (An overload set whose signatures all still
-  match is not ambiguous in the way that matters: nothing needs mirroring, and
-  the answer says so.)
+  still edit both sides by hand. (An overload set whose every member has its
+  counterpart in step is not ambiguous in the way that matters: nothing needs
+  mirroring, and the answer says so - "N overloads of X, all already in
+  step".)
 
   Everything here is a pure function of the TREE - no project, no analysis, no
   I/O - for the same reason class completion is: the whole point is the
@@ -291,15 +314,308 @@ begin
   Result := (NameKey(A.Name) = NameKey(B.Name)) and SameText(A.Chain, B.Chain);
 end;
 
+{ ---- signatures, compared by meaning ---------------------------------------
+
+  "In step" is what dcc thinks, not what the text looks like. Until the
+  2026-12-11 audit the test was the flattened header text, and a caret in a
+  body nobody had touched rewrote its declaration: a body spelling `string`
+  as `String`, a declaration's defaults (which the body may not repeat), a
+  body leaving its parameter list out - each read as a change, and the
+  declaration lost its defaults, its parameters or its result type. Now two
+  headers are in step when they have the same routine word, the same
+  parameters - modifier, name, type, letter case aside, `System.Integer` and
+  an alias of the unit resolved (NormTypeText) - and the same result. Default
+  values are not compared: only the declaration has them.
+
+  A body with nothing after its name - `procedure TFoo.Bar;` - is in step
+  with ANY declaration of its name: dcc allows the list to be left out of a
+  body. Only the routine word is compared then. }
+type
+  TSigParam = record
+    Modifier: string;   // const / var / out / constref, '' for a value
+    Name: string;       // lowercase, no `&`
+    TypeKey: string;    // NormTypeText
+    DefaultText: string;   // as written, '' for none
+    Single: Boolean;    // its group declares this one name only
+  end;
+
+  TSignature = record
+    Word: string;       // `class procedure`, lowercase
+    Omitted: Boolean;   // a body with nothing after its name
+    HasList: Boolean;
+    Params: TArray<TSigParam>;
+    Groups: TArray<string>;   // the list's groups as written, cleaned
+    ResultText: string;       // as written, cleaned
+    ResultKey: string;
+  end;
+
+{ The index just past a bracketed run starting at AFrom (`[` .. `]`), string
+  literals aside. }
+function SkipBrackets(const AText: string; AFrom: Integer): Integer;
+var
+  LDepth: Integer;
+  LQuote: Boolean;
+begin
+  Result := AFrom;
+  LDepth := 0;
+  LQuote := False;
+  while Result <= Length(AText) do
+  begin
+    if LQuote then
+    begin
+      if AText[Result] = '''' then
+        LQuote := False;
+    end
+    else
+      case AText[Result] of
+        '''': LQuote := True;
+        '[': Inc(LDepth);
+        ']':
+          begin
+            Dec(LDepth);
+            if LDepth = 0 then
+              Exit(Result + 1);
+          end;
+      end;
+    Inc(Result);
+  end;
+end;
+
+{ The top-level position of AChar in AText, 0 if none - outside brackets,
+  parentheses, angle brackets and string literals. }
+function TopLevelPos(AChar: Char; const AText: string): Integer;
+var
+  LIdx, LDepth: Integer;
+  LQuote: Boolean;
+begin
+  Result := 0;
+  LDepth := 0;
+  LQuote := False;
+  for LIdx := 1 to Length(AText) do
+  begin
+    if LQuote then
+    begin
+      if AText[LIdx] = '''' then
+        LQuote := False;
+      Continue;
+    end;
+    case AText[LIdx] of
+      '''': LQuote := True;
+      '(', '[', '<': Inc(LDepth);
+      ')', ']', '>': Dec(LDepth);
+    else
+      if (AText[LIdx] = AChar) and (LDepth = 0) then
+        Exit(LIdx);
+    end;
+  end;
+end;
+
+{ One parameter group - `[Ref] const A, B: string = ''` - as its parameters. }
+function ParseGroup(const AGroup: string;
+  AAliases: TTypeAliases): TArray<TSigParam>;
+var
+  LText, LWord, LNames, LType, LDefault: string;
+  LAt, LEnd: Integer;
+  LParam: TSigParam;
+  LName: string;
+  LNameList: TArray<string>;
+begin
+  Result := nil;
+  LText := Trim(AGroup);
+  // Attributes, then the modifier, then perhaps attributes again.
+  while LText.StartsWith('[') do
+    LText := Trim(Copy(LText, SkipBrackets(LText, 1), MaxInt));
+  LEnd := 1;
+  while (LEnd <= Length(LText)) and CharInSet(LText[LEnd],
+        ['A'..'Z', 'a'..'z']) do
+    Inc(LEnd);
+  LWord := LowerCase(Copy(LText, 1, LEnd - 1));
+  LParam := Default(TSigParam);
+  if ((LWord = 'const') or (LWord = 'var') or (LWord = 'out') or
+      (LWord = 'constref')) and (LEnd <= Length(LText)) and
+     CharInSet(LText[LEnd], [' ', #9, '[']) then
+  begin
+    LParam.Modifier := LWord;
+    LText := Trim(Copy(LText, LEnd, MaxInt));
+    while LText.StartsWith('[') do
+      LText := Trim(Copy(LText, SkipBrackets(LText, 1), MaxInt));
+  end;
+  LAt := TopLevelPos(':', LText);
+  if LAt > 0 then
+  begin
+    LNames := Copy(LText, 1, LAt - 1);
+    LType := Copy(LText, LAt + 1, MaxInt);
+  end
+  else
+  begin
+    LNames := LText;   // an untyped `var X`
+    LType := '';
+  end;
+  LDefault := '';
+  LAt := TopLevelPos('=', LType);
+  if LAt > 0 then
+  begin
+    LDefault := Trim(Copy(LType, LAt + 1, MaxInt));
+    LType := Copy(LType, 1, LAt - 1);
+  end
+  else
+  begin
+    LAt := TopLevelPos('=', LNames);   // `var X = ...` cannot be; be safe
+    if LAt > 0 then
+      LNames := Copy(LNames, 1, LAt - 1);
+  end;
+  LParam.TypeKey := NormTypeText(LType, AAliases);
+  LParam.DefaultText := LDefault;
+  LNameList := LNames.Split([',']);
+  LParam.Single := Length(LNameList) = 1;
+  for LName in LNameList do
+  begin
+    LParam.Name := LowerCase(Trim(LName)).Replace('&', '');
+    Result := Result + [LParam];
+  end;
+end;
+
+function SignatureOf(const ATree: TPasTree; const ASide: TRoutineSide;
+  AAliases: TTypeAliases): TSignature;
+var
+  LParts: TArray<string>;
+  LParams, LResult, LGroup: string;
+begin
+  Result := Default(TSignature);
+  LParts := LowerCase(Flatten(StripComments(RawSpan(ATree,
+    ATree.NodeLeftmostVis(ASide.Node), ASide.NameFirst - 1)))).Split([' ']);
+  if Length(LParts) > 0 then
+    Result.Word := LParts[High(LParts)];
+  if ASide.IsClass then
+    Result.Word := 'class ' + Result.Word;
+  SplitHeaderTail(StripComments(HeaderTailText(ATree, ASide.Node,
+    ASide.NameLast)), LParams, LResult, Result.HasList);
+  // Nothing after the name at all. `function TFoo.Bar: Integer;` is not
+  // this: over a declaration with parameters dcc reads it as another
+  // routine (E2037).
+  Result.Omitted := ASide.IsImpl and not Result.HasList and (LResult = '');
+  for LGroup in SplitParamGroups(LParams) do
+  begin
+    Result.Groups := Result.Groups + [CleanHeaderText(LGroup)];
+    Result.Params := Result.Params + ParseGroup(LGroup, AAliases);
+  end;
+  Result.ResultText := CleanHeaderText(LResult);
+  Result.ResultKey := NormTypeText(LResult, AAliases);
+end;
+
+function InStep(const A, B: TSignature): Boolean;
+var
+  LIdx: Integer;
+begin
+  Result := False;
+  if A.Word <> B.Word then
+    Exit;
+  if A.Omitted or B.Omitted then
+    Exit(True);
+  if (Length(A.Params) <> Length(B.Params)) or (A.ResultKey <> B.ResultKey) then
+    Exit;
+  for LIdx := 0 to High(A.Params) do
+    if (A.Params[LIdx].Modifier <> B.Params[LIdx].Modifier) or
+       (A.Params[LIdx].Name <> B.Params[LIdx].Name) or
+       (A.Params[LIdx].TypeKey <> B.Params[LIdx].TypeKey) then
+      Exit;
+  Result := True;
+end;
+
+{ The source's parameter list for a DECLARATION target that has defaults:
+  each of the source's single-name groups without a default of its own
+  takes the target's default for the same parameter - by name, else at the
+  same position when the type is the same there and that name is gone (a
+  rename). Mirroring a body onto its declaration lost every default until
+  the 2026-12-11 audit: the body cannot carry them (E2226), so it is not
+  where they can have been removed. A default only stays if every parameter
+  after it keeps one too - dcc wants them last - and never on a `var` or
+  `out` parameter. '' when nothing would change: the source's own text is
+  used as it is. }
+function ListWithTargetDefaults(const ASource, ATarget: TSignature): string;
+var
+  LDefaults: TArray<string>;
+  LGroupIdx, LParamIdx, LIdx, LJdx, LGroupFirst: Integer;
+  LCount: Integer;
+  LFound, LAny: Boolean;
+  LParams: TArray<TSigParam>;
+begin
+  Result := '';
+  LParams := ASource.Params;
+  SetLength(LDefaults, Length(LParams));
+  LAny := False;
+  for LIdx := 0 to High(LParams) do
+  begin
+    LDefaults[LIdx] := LParams[LIdx].DefaultText;
+    if (LDefaults[LIdx] <> '') or not LParams[LIdx].Single or
+       (LParams[LIdx].Modifier = 'var') or (LParams[LIdx].Modifier = 'out') then
+      Continue;
+    LFound := False;
+    for LJdx := 0 to High(ATarget.Params) do
+      if ATarget.Params[LJdx].Name = LParams[LIdx].Name then
+      begin
+        LFound := True;
+        if (ATarget.Params[LJdx].DefaultText <> '') and
+           (ATarget.Params[LJdx].TypeKey = LParams[LIdx].TypeKey) then
+          LDefaults[LIdx] := ATarget.Params[LJdx].DefaultText;
+        Break;
+      end;
+    if not LFound and (LIdx <= High(ATarget.Params)) and
+       (ATarget.Params[LIdx].DefaultText <> '') and
+       (ATarget.Params[LIdx].TypeKey = LParams[LIdx].TypeKey) then
+    begin
+      // The same position: a rename, unless the target's name there is
+      // still somewhere in the source.
+      LFound := False;
+      for LJdx := 0 to High(LParams) do
+        if LParams[LJdx].Name = ATarget.Params[LIdx].Name then
+          LFound := True;
+      if not LFound then
+        LDefaults[LIdx] := ATarget.Params[LIdx].DefaultText;
+    end;
+    if LDefaults[LIdx] <> '' then
+      LAny := True;
+  end;
+  if not LAny then
+    Exit;
+  // Trailing only: a parameter without a default ends every one before it.
+  for LIdx := High(LParams) downto 0 do
+    if LDefaults[LIdx] = '' then
+    begin
+      for LJdx := 0 to LIdx - 1 do
+        if LParams[LJdx].DefaultText = '' then
+          LDefaults[LJdx] := '';
+      Break;
+    end;
+  // The groups as written, a ` = default` after each one that gained it.
+  LParamIdx := 0;
+  for LGroupIdx := 0 to High(ASource.Groups) do
+  begin
+    if LGroupIdx > 0 then
+      Result := Result + '; ';
+    Result := Result + ASource.Groups[LGroupIdx];
+    LGroupFirst := LParamIdx;
+    // How many parameters this group declares - its stretch of LParams,
+    // which ParseGroup produced in order.
+    LCount := Length(ParseGroup(ASource.Groups[LGroupIdx], nil));
+    if (LCount = 1) and (LParams[LGroupFirst].DefaultText = '') and
+       (LDefaults[LGroupFirst] <> '') then
+      Result := Result + ' = ' + LDefaults[LGroupFirst];
+    Inc(LParamIdx, LCount);
+  end;
+  Result := '(' + Result + ')';
+end;
+
 { The header text the TARGET should now read, built from the SOURCE's tail and
   the target's own head. ANameOffset is where the target's NAME starts in the
   result, 0-based - the caret's column, from the same code that wrote the
   text so the two cannot drift (class completion's BuildHeader makes the same
   promise for the same reason). }
 function MirroredHeader(const ATree: TPasTree; const ASource,
-  ATarget: TRoutineSide; out ANameOffset: Integer): string;
+  ATarget: TRoutineSide; const ASourceSig, ATargetSig: TSignature;
+  const AEol: string; out ANameOffset: Integer): string;
 var
-  LWord, LName, LTail: string;
+  LWord, LName, LTail, LList: string;
   LWordFirst, LIdx, LDepth: Integer;
 begin
   Result := '';
@@ -308,7 +624,7 @@ begin
   // procedure that became a function. Sliced from the source's node start
   // (which excludes `class`, see IsClassRoutine) up to its name.
   LWordFirst := ATree.NodeLeftmostVis(ASource.Node);
-  LWord := Flatten(RawSpan(ATree, LWordFirst, ASource.NameFirst - 1));
+  LWord := CleanHeaderText(RawSpan(ATree, LWordFirst, ASource.NameFirst - 1));
   if LWord = '' then
     Exit;
   if ASource.IsClass then
@@ -319,10 +635,27 @@ begin
   if LName = '' then
     Exit;
   LTail := '';
-  if ASource.TailEnd > ASource.NameLast then
-    LTail := Flatten(RawSpan(ATree, ASource.NameLast + 1, ASource.TailEnd));
-  if ATarget.IsImpl then
-    LTail := StripDefaults(LTail);
+  // A target body that leaves its list out keeps leaving it out: only its
+  // routine word was out of step.
+  if not ATargetSig.Omitted and (ASource.TailEnd > ASource.NameLast) then
+  begin
+    // Comments stripped: the list is joined onto one line, and a `//`
+    // comment inside it would swallow the rest of the header (E2029).
+    LTail := CleanHeaderText(RawSpan(ATree, ASource.NameLast + 1,
+      ASource.TailEnd));
+    if ATarget.IsImpl then
+      LTail := StripDefaults(LTail)
+    else
+    begin
+      LList := ListWithTargetDefaults(ASourceSig, ATargetSig);
+      if LList <> '' then
+      begin
+        LTail := LList;
+        if ASourceSig.ResultText <> '' then
+          LTail := LTail + ': ' + ASourceSig.ResultText;
+      end;
+    end;
+  end;
   // The IDENTIFIER, not the qualification: in `procedure TStack<T>.Push(...)`
   // the caret belongs on `Push`, so skip past the last dot that is not inside
   // the chain's generic parameters.
@@ -335,20 +668,27 @@ begin
       '.': if LDepth = 0 then
              ANameOffset := Length(LWord) + 1 + LIdx;
     end;
-  Result := LWord + ' ' + LName + LTail;
+  // The header's own `;` is outside the replacement; WrapLongHeader breaks
+  // after the semicolons inside the list only.
+  Result := WrapLongHeader(LWord + ' ' + LName + LTail, AEol);
 end;
 
-function SyncPrototypeAt(const ATree: TPasTree;
-  APasLine, APasCol: Integer): TLspSyncAnswer;
+function SyncWith(const ATree: TPasTree; APasLine, APasCol: Integer;
+  AAliases: TTypeAliases): TLspSyncAnswer;
 var
   LIdx, LStartLine, LStartCol, LEndLine, LEndCol: Integer;
   LBestSpan, LSpan: Integer;
   LSide, LSource, LTarget, LMatch: TRoutineSide;
-  LFound, LHaveSource: Boolean;
-  LCandidates, LInSync: Integer;
-  LSourceKey, LNewText, LOldText: string;
+  LFound, LHaveSource, LAllPaired, LPaired: Boolean;
+  LCandidates, LInSync, LJdx: Integer;
+  LNewText: string;
   LNameOffset: Integer;
   LEdit: TLspSyncEdit;
+  LSourceSig, LSig, LMatchSig: TSignature;
+  // Every routine of the source's identity, both halves - for the overload
+  // answer.
+  LSet: TArray<TRoutineSide>;
+  LSetSigs: TArray<TSignature>;
 begin
   Result := Default(TLspSyncAnswer);
   Result.Provider := 'pastree/syncPrototypes';
@@ -393,7 +733,9 @@ begin
   LCandidates := 0;
   LInSync := 0;
   LFound := False;
-  LSourceKey := ParamsKey(ATree, LSource.Node);
+  LSourceSig := SignatureOf(ATree, LSource, AAliases);
+  LSet := [LSource];
+  LSetSigs := [LSourceSig];
   for LIdx := 0 to High(ATree.Nodes) do
   begin
     if ATree.Nodes[LIdx].Kind <> nkRoutine then
@@ -402,16 +744,20 @@ begin
       Continue;
     if not DescribeRoutine(ATree, LIdx, LSide) then
       Continue;
-    if LSide.IsImpl = LSource.IsImpl then
-      Continue;
     if not SameRoutineIdentity(LSide, LSource) then
       Continue;
+    LSig := SignatureOf(ATree, LSide, AAliases);
+    LSet := LSet + [LSide];
+    LSetSigs := LSetSigs + [LSig];
+    if LSide.IsImpl = LSource.IsImpl then
+      Continue;
     Inc(LCandidates);
-    if ParamsKey(ATree, LIdx) = LSourceKey then
+    if InStep(LSig, LSourceSig) then
       Inc(LInSync);
     if not LFound then
     begin
       LMatch := LSide;
+      LMatchSig := LSig;
       LFound := True;
     end;
   end;
@@ -430,15 +776,54 @@ begin
   end;
   if LCandidates > 1 then
   begin
-    if LInSync = LCandidates then
+    { The source in step with one of the other half's overloads: nothing to
+      mirror. "All" when every routine of the set pairs with one of the
+      other half - the answer the unit header always promised and the old
+      test (all of the other half equal to the source, which two overloads
+      never are) could not give. }
+    if LInSync > 0 then
     begin
-      Result.Provider := Format('pastree/syncPrototypes: %d overloads of %s, '
-        + 'all already in step', [LCandidates, LSource.Name]);
+      LAllPaired := True;
+      for LIdx := 0 to High(LSet) do
+      begin
+        LPaired := False;
+        for LJdx := 0 to High(LSet) do
+          if (LSet[LJdx].IsImpl <> LSet[LIdx].IsImpl) and
+             InStep(LSetSigs[LIdx], LSetSigs[LJdx]) then
+            LPaired := True;
+        if not LPaired then
+          LAllPaired := False;
+      end;
+      if LAllPaired then
+        Result.Provider := Format('pastree/syncPrototypes: %d overloads of '
+          + '%s, all already in step', [LCandidates, LSource.Name])
+      else
+        Result.Provider := Format('pastree/syncPrototypes: %s is already in '
+          + 'step', [LSource.Name]);
       Exit;
     end;
     Result.Provider := Format('pastree/syncPrototypes: %d overloads named %s '
       + '- which one to update is ambiguous, so nothing was changed',
       [LCandidates, LSource.Name]);
+    Exit;
+  end;
+
+  // ALREADY IN STEP, by meaning (see the signature note): a key that changed
+  // nothing changes nothing.
+  if LInSync = 1 then
+  begin
+    Result.Provider := Format('pastree/syncPrototypes: %s is already in step',
+      [LSource.Name]);
+    Exit;
+  end;
+  // A body that leaves its list out says nothing about the parameters, so
+  // there is nothing in it to mirror but its routine word - and a word alone
+  // cannot turn a procedure into a function (which result type?).
+  if LSourceSig.Omitted then
+  begin
+    Result.Provider := Format('pastree/syncPrototypes: the body of %s leaves '
+      + 'its parameter list out - write it to sync the declaration',
+      [LSource.Name]);
     Exit;
   end;
 
@@ -456,22 +841,12 @@ begin
     Exit;
   end;
 
-  LNewText := MirroredHeader(ATree, LSource, LTarget, LNameOffset);
+  LNewText := MirroredHeader(ATree, LSource, LTarget, LSourceSig, LMatchSig,
+    DocumentEol(ATree), LNameOffset);
   if LNewText = '' then
   begin
     Result.Provider := 'pastree/syncPrototypes: could not read the signature '
       + 'under the caret';
-    Exit;
-  end;
-  // ALREADY EQUAL, compared as the replacement would leave it: a target
-  // written across three lines is not "different" from a one-line source
-  // whose text it already matches once flattened, and rewriting it anyway
-  // would reformat the file on a key that changed nothing.
-  LOldText := Flatten(RawSpan(ATree, LTarget.HeadFirst, LTarget.TailEnd));
-  if LOldText = LNewText then
-  begin
-    Result.Provider := Format('pastree/syncPrototypes: %s is already in step',
-      [LSource.Name]);
     Exit;
   end;
 
@@ -497,6 +872,19 @@ begin
   else
     Result.Provider := Format('pastree/syncPrototypes: %s declaration '
       + 'updated from its implementation', [LEdit.Name]);
+end;
+
+function SyncPrototypeAt(const ATree: TPasTree;
+  APasLine, APasCol: Integer): TLspSyncAnswer;
+var
+  LAliases: TTypeAliases;
+begin
+  LAliases := TypeAliasesOf(ATree);
+  try
+    Result := SyncWith(ATree, APasLine, APasCol, LAliases);
+  finally
+    LAliases.Free;
+  end;
 end;
 
 end.

@@ -45,7 +45,41 @@ unit PasLsp.ClassComplete;
      MemberAnchorsOf for where the declaration lands - the SAME rule a
      property's synthesized accessor method follows: end of `private` if
      there is one, a new `private` ahead of any other section if there is
-     not, else right before the type's `end`.
+     not, else right before the type's `end`. With one limit: a field or a
+     method declared after a property is E2168 in a class, so nothing goes
+     below the first property that asked for members (the DEADLINE). A
+     `private` section that starts below it is not used, a new one opens
+     above it; a property in the leading part of the type, before any section
+     keyword, gets its members in that leading part (fields after its fields,
+     methods right above the property) and no section at all. The
+     strict-private members of an ANCESTOR are not names the type can reach,
+     so a field of that name is declared again here (dcc accepts it).
+
+  WHEN A BODY "IS THERE" - the key, and what dcc means by the same routine.
+  The key of a routine is its routine word (`class constructor` is not a
+  `constructor`), its name, and its parameters modifier by modifier and type
+  by type, the types compared as dcc compares them: letter case, comments and
+  unit qualifiers (`System.Integer`) do not count, and neither do the unit's
+  own simple aliases (`TInt = Integer`, TypeAliasesOf). An operator adds its
+  result - `Implicit` overloads differ by it alone. A generic type counts by
+  its arity, so `TPair` and `TPair<T>` are two types. A body that leaves its
+  parameter list out (`procedure TFoo.Bar;` over `Bar(A: Integer)`) is legal
+  and implements its name - unless the type also declares a `Bar` with no
+  parameters, which the bare body then is. A routine NESTED in a body is
+  never an implementation of a unit-level declaration.
+
+  THE TEXT is what dcc accepts back: `//` comments of a multi-line
+  declaration are dropped before it is flattened into the body header (kept,
+  the first would comment out the rest - E2029), a header longer than dcc's
+  line limit is broken after a parameter's `;` (WrapLongHeader, F2069), a
+  property's `index N` gives its accessors their `Index: Integer` parameter,
+  an escaped name `&Type` loses its `&` where it is prefixed (`FType`,
+  `GetType`), a dispinterface property (`dispid`) gets no accessors, a
+  declaration made from an orphan body keeps that body's defaults, and every
+  line ends as the document's lines do (DocumentEol): an LF-only unit gets LF.
+
+  THE CARET finds its type from inside a nested routine of a method (the
+  outermost routine counts) and from the type's own name (`TFoo = class`).
 
   WHERE A BODY GOES - next to its type's other bodies, by a policy the user
   picks (TLspBodyOrder, 2026-09-23; until then every body went to the END of
@@ -75,9 +109,14 @@ unit PasLsp.ClassComplete;
 interface
 
 uses
+  System.Generics.Collections,
   PasTree.Ast;
 
 type
+  { The unit's own type aliases, `TInt = Integer` -> `tint` -> `integer`:
+    lowercase, unqualified. See TypeAliasesOf. }
+  TTypeAliases = TDictionary<string, string>;
+
   { One insertion. `Line`/`Col` are 1-based PasTree coordinates of the point
     to insert AT (nothing is ever replaced or deleted - class completion only
     ever adds), and the caller inserts `Text` there verbatim, CRLF and all.
@@ -203,10 +242,77 @@ function TypeChain(const ATree: TPasTree; ARoutine: Integer;
   out ASkip: Boolean): string;
 
 /// <summary>
-/// The parameter list as an IDENTITY: the argument TYPES, lowercased, one
-/// entry per declared name. Parameter names are deliberately not in it.
+/// The parameter list as an IDENTITY: the argument TYPES, normalized (see
+/// NormTypeText), one entry per declared name. Parameter names are
+/// deliberately not in it.
 /// </summary>
-function ParamsKey(const ATree: TPasTree; ARoutine: Integer): string;
+function ParamsKey(const ATree: TPasTree; ARoutine: Integer;
+  AAliases: TTypeAliases = nil): string;
+
+/// <summary>
+/// The line break the document itself uses - CRLF or LF, read from its
+/// first line end; sLineBreak for a one-line text. Generated text is
+/// written with it, so an LF buffer is not handed CRLF edits.
+/// </summary>
+function DocumentEol(const ATree: TPasTree): string;
+
+/// <summary>
+/// Every comment removed - `//` to the line end, `{ }` and `(* *)` - except
+/// compiler directives (`{$...}`); string literals are left alone. A header
+/// joined onto one line must not carry a `//` comment into the middle of it
+/// (E2029). ALineOnly: the `//` ones only - a brace comment is harmless on
+/// one line, and generated text keeps what the user wrote.
+/// </summary>
+function StripComments(const AText: string;
+  ALineOnly: Boolean = False): string;
+
+/// <summary>
+/// A header's text as generated code writes it: `//` comments stripped,
+/// whitespace runs to one space, no blank before a separator.
+/// </summary>
+function CleanHeaderText(const AText: string): string;
+
+/// <summary>
+/// A header longer than dcc accepts on one line (1023 characters, F2069) -
+/// or near it - broken after every parameter's `;`, continuation lines
+/// indented by two. Any other header comes back unchanged.
+/// </summary>
+function WrapLongHeader(const AHeader, AEol: string): string;
+
+/// <summary>
+/// Every simple alias the unit declares - `TInt = Integer`, not `type
+/// Integer` (a distinct type) and not a class or a generic - mapped to what
+/// it names. The caller frees the dictionary.
+/// </summary>
+function TypeAliasesOf(const ATree: TPasTree): TTypeAliases;
+
+/// <summary>
+/// A type's text as an identity: comments and unit qualifiers dropped
+/// (`System.Integer` is `integer`), lowercased, aliases resolved, blanks only
+/// between two identifiers.
+/// </summary>
+function NormTypeText(const AText: string; AAliases: TTypeAliases): string;
+
+/// <summary>
+/// The raw text after a routine's name up to the end of its header: the
+/// parameter list and the result type, no directives, no body.
+/// </summary>
+function HeaderTailText(const ATree: TPasTree; ARoutine,
+  ANameLast: Integer): string;
+
+/// <summary>
+/// A header tail (comments already stripped) split into the text inside its
+/// parentheses and its result type. AHasList is False when it has no
+/// parameter list at all.
+/// </summary>
+procedure SplitHeaderTail(const ATail: string; out AParams, AResult: string;
+  out AHasList: Boolean);
+
+/// <summary>
+/// A parameter list's inside split at its top-level semicolons, one entry
+/// per group as written (`const A, B: string = ''`), trimmed.
+/// </summary>
+function SplitParamGroups(const AParams: string): TArray<string>;
 
 { THE ONE REPAIR THIS FEATURE MAKES to a buffer it cannot parse: a missing
   semicolon. `property XX: Integer` with the `;` not yet typed is the shape
@@ -252,15 +358,17 @@ implementation
 
 uses
   System.SysUtils,
-  System.Generics.Collections,
+  System.StrUtils,
   System.Generics.Defaults,
   PasTree.Types,
   PasTree.Preprocessor;
 
 type
   TDeclCandidate = record
-    Key: string;        // chain.name#argcount:types - see MakeKey
-    TypeKey: string;    // LowerCase(StripGenerics(chain)) - '' for a free
+    Key: string;        // chain.name(types) - see RoutineKey
+    NameOnly: string;   // chain.name - what a body with no parameter list
+                        // is matched by
+    TypeKey: string;    // TypeKeyOf(chain) - '' for a free
                         // routine; what the caret's scope is matched against
     Name: string;       // display name, qualified for a method
     Header: string;     // 'procedure TFoo.Bar(const A: string): string;'
@@ -302,9 +410,11 @@ type
     Delphi's Ctrl+Shift+C writes the declaration back in this case; ours must
     too, for parity. }
   TOrphanCandidate = record
-    Key: string;      // MakeKey(chain, name, params) - a real declaration with
-                       // this key cancels the candidate
-    TypeKey: string;  // LowerCase(StripGenerics(chain)) - which type to add to
+    Key: string;      // RoutineKey - a real declaration with this key cancels
+                       // the candidate
+    NameOnly: string; // ... and with this one, when the body is Bare
+    Bare: Boolean;    // the body has no parameter list at all
+    TypeKey: string;  // TypeKeyOf(chain) - which type to add to
     Header: string;   // the member declaration line, semicolon-terminated
     // 0-based offset of the routine NAME within Header - where the caret
     // goes, the same spot Go To Definition / Go To Implementation land on
@@ -537,12 +647,13 @@ end;
   and the first live run generated a duplicate body for a routine that had one
   (2026-08-23). The colon is what separates names from type, and the `=` is
   where the default starts; both are in the text and neither is in the kinds. }
-function ParamEntry(const AText: string): string;
+function ParamEntry(const ARawText: string; AAliases: TTypeAliases): string;
 var
   LIdx, LDepth, LColon, LEq, LNames: Integer;
-  LNamesText, LTypeText: string;
+  LNamesText, LTypeText, AText: string;
 begin
   Result := '';
+  AText := StripComments(ARawText);
   // Cut the default off first: it belongs to the declaration alone.
   LDepth := 0;
   LEq := 0;
@@ -571,7 +682,11 @@ begin
   end
   else
     LTypeText := '';   // an untyped `var X` - legal, and its own type
-  LTypeText := LowerCase(Flatten(LTypeText).Replace(' ', '', [rfReplaceAll]));
+  // `System.Integer` and `Integer`, `TInt` and `Integer` when the unit says
+  // `TInt = Integer`: one type, and dcc takes either spelling in the body.
+  // Compared as text they made a body unrecognized - a second body and a
+  // second declaration, E2004 (the 2026-12-11 audit).
+  LTypeText := NormTypeText(LTypeText, AAliases);
   // One entry per NAME: `const A, B: string` is two arguments.
   LNames := 1;
   for LIdx := 1 to Length(LNamesText) do
@@ -584,7 +699,8 @@ begin
   end;
 end;
 
-function ParamsKey(const ATree: TPasTree; ARoutine: Integer): string;
+function ParamsKey(const ATree: TPasTree; ARoutine: Integer;
+  AAliases: TTypeAliases): string;
 var
   LParams, LParam: Integer;
 begin
@@ -596,9 +712,469 @@ begin
   while LParam <> NIL_NODE do
   begin
     if ATree.Nodes[LParam].Kind = nkParam then
-      Result := Result + ParamEntry(ATree.NodeSpanText(LParam));
+      Result := Result + ParamEntry(ATree.NodeSpanText(LParam), AAliases);
     LParam := ATree.Nodes[LParam].NextSibling;
   end;
+end;
+
+{ The same key from a parameter list's TEXT - for an accessor this unit
+  generates, which has no node yet. }
+function ParamsKeyOfText(const AParams: string; AAliases: TTypeAliases): string;
+var
+  LGroup: string;
+begin
+  Result := '';
+  for LGroup in SplitParamGroups(AParams) do
+    Result := Result + ParamEntry(LGroup, AAliases);
+end;
+
+{ ---- text of generated headers -------------------------------------------- }
+
+function DocumentEol(const ATree: TPasTree): string;
+var
+  LSource: string;
+  LAt: Integer;
+begin
+  Result := sLineBreak;
+  if Length(ATree.Source.Files) = 0 then
+    Exit;
+  LSource := ATree.Source.Files[0].Source;
+  LAt := Pos(#10, LSource);
+  if LAt = 0 then
+    Exit;
+  if (LAt > 1) and (LSource[LAt - 1] = #13) then
+    Result := #13#10
+  else
+    Result := #10;
+end;
+
+function StripComments(const AText: string; ALineOnly: Boolean): string;
+var
+  LIdx, LLen: Integer;
+  LChar: Char;
+begin
+  Result := '';
+  LIdx := 1;
+  LLen := Length(AText);
+  while LIdx <= LLen do
+  begin
+    LChar := AText[LIdx];
+    if LChar = '''' then
+    begin
+      // A literal through its closing quote; `''` inside reads as two
+      // literals back to back, which copies it just the same.
+      Result := Result + LChar;
+      Inc(LIdx);
+      while LIdx <= LLen do
+      begin
+        Result := Result + AText[LIdx];
+        Inc(LIdx);
+        if AText[LIdx - 1] = '''' then
+          Break;
+      end;
+      Continue;
+    end;
+    if (LChar = '/') and (LIdx < LLen) and (AText[LIdx + 1] = '/') then
+    begin
+      while (LIdx <= LLen) and not CharInSet(AText[LIdx], [#10, #13]) do
+        Inc(LIdx);
+      Result := Result + ' ';
+      Continue;
+    end;
+    if (LChar = '{') and not ALineOnly and
+       not ((LIdx < LLen) and (AText[LIdx + 1] = '$')) then
+    begin
+      while (LIdx <= LLen) and (AText[LIdx] <> '}') do
+        Inc(LIdx);
+      Inc(LIdx);
+      Result := Result + ' ';
+      Continue;
+    end;
+    if (LChar = '(') and not ALineOnly and (LIdx < LLen) and
+       (AText[LIdx + 1] = '*') and
+       not ((LIdx + 1 < LLen) and (AText[LIdx + 2] = '$')) then
+    begin
+      Inc(LIdx, 2);
+      while (LIdx < LLen) and
+            not ((AText[LIdx] = '*') and (AText[LIdx + 1] = ')')) do
+        Inc(LIdx);
+      Inc(LIdx, 2);
+      Result := Result + ' ';
+      Continue;
+    end;
+    Result := Result + LChar;
+    Inc(LIdx);
+  end;
+end;
+
+{ No blank in front of a separator or a closing bracket, none after an
+  opening one - the blanks a stripped comment leaves behind (a brace comment
+  between `A: Integer` and its `;` leaves `A: Integer ;`). Outside string
+  literals only. }
+function TidySeparators(const AText: string): string;
+var
+  LIdx: Integer;
+  LQuote: Boolean;
+begin
+  Result := '';
+  LQuote := False;
+  for LIdx := 1 to Length(AText) do
+  begin
+    if LQuote then
+    begin
+      Result := Result + AText[LIdx];
+      if AText[LIdx] = '''' then
+        LQuote := False;
+      Continue;
+    end;
+    case AText[LIdx] of
+      '''':
+        LQuote := True;
+      ' ':
+        if ((LIdx < Length(AText)) and
+            CharInSet(AText[LIdx + 1], [';', ',', ')', ']'])) or
+           Result.EndsWith('(') or Result.EndsWith('[') then
+          Continue;
+    end;
+    Result := Result + AText[LIdx];
+  end;
+end;
+
+function CleanHeaderText(const AText: string): string;
+var
+  LStripped: string;
+begin
+  LStripped := StripComments(AText, {ALineOnly} True);
+  Result := Flatten(LStripped);
+  // Only where a comment went: a header the user spaced their own way is
+  // copied as they spaced it.
+  if LStripped <> AText then
+    Result := TidySeparators(Result);
+end;
+
+const
+  { dcc stops at 1023 characters a line (F2069); a header that long is broken
+    after each parameter instead. Short of the limit, because the line the
+    header lands on also carries an indent. }
+  cMaxHeaderLine = 1000;
+
+function WrapLongHeader(const AHeader, AEol: string): string;
+var
+  LIdx, LDepth: Integer;
+  LQuote: Boolean;
+begin
+  if Length(AHeader) <= cMaxHeaderLine then
+    Exit(AHeader);
+  Result := '';
+  LDepth := 0;
+  LQuote := False;
+  LIdx := 1;
+  while LIdx <= Length(AHeader) do
+  begin
+    Result := Result + AHeader[LIdx];
+    if LQuote then
+    begin
+      if AHeader[LIdx] = '''' then
+        LQuote := False;
+    end
+    else
+      case AHeader[LIdx] of
+        '''':
+          LQuote := True;
+        '(', '[':
+          Inc(LDepth);
+        ')', ']':
+          Dec(LDepth);
+        ';':
+          if LDepth = 1 then
+          begin
+            Result := Result + AEol + '  ';
+            while (LIdx < Length(AHeader)) and (AHeader[LIdx + 1] = ' ') do
+              Inc(LIdx);
+          end;
+      end;
+    Inc(LIdx);
+  end;
+end;
+
+function IsIdentStart(AChar: Char): Boolean;
+begin
+  Result := CharInSet(AChar, ['A'..'Z', 'a'..'z', '_', '&']) or
+    (Ord(AChar) >= 128);
+end;
+
+function IsIdentChar(AChar: Char): Boolean;
+begin
+  Result := IsIdentStart(AChar) or CharInSet(AChar, ['0'..'9']);
+end;
+
+function NormTypeText(const AText: string; AAliases: TTypeAliases): string;
+var
+  LText, LIdent, LTarget: string;
+  LIdx, LEnd, LNext, LHops: Integer;
+  LPrevIdent: Boolean;
+begin
+  LText := StripComments(AText);
+  Result := '';
+  LPrevIdent := False;
+  LIdx := 1;
+  while LIdx <= Length(LText) do
+  begin
+    if IsIdentStart(LText[LIdx]) then
+    begin
+      LEnd := LIdx;
+      while (LEnd <= Length(LText)) and IsIdentChar(LText[LEnd]) do
+        Inc(LEnd);
+      LIdent := LowerCase(Copy(LText, LIdx, LEnd - LIdx)).Replace('&', '');
+      LNext := LEnd;
+      while (LNext <= Length(LText)) and
+            CharInSet(LText[LNext], [' ', #9, #10, #13]) do
+        Inc(LNext);
+      // A qualifier - `System.` in `System.Integer` - is dropped with its
+      // dot: the identity is the type's own name.
+      if (LNext <= Length(LText)) and (LText[LNext] = '.') then
+      begin
+        LIdx := LNext + 1;
+        Continue;
+      end;
+      if Assigned(AAliases) then
+      begin
+        LHops := 0;
+        while (LHops < 8) and AAliases.TryGetValue(LIdent, LTarget) do
+        begin
+          LIdent := LTarget;
+          Inc(LHops);
+        end;
+      end;
+      if LPrevIdent then
+        Result := Result + ' ';
+      Result := Result + LIdent;
+      LPrevIdent := True;
+      LIdx := LEnd;
+      Continue;
+    end;
+    if not CharInSet(LText[LIdx], [' ', #9, #10, #13]) then
+    begin
+      Result := Result + LowerCase(LText[LIdx]);
+      LPrevIdent := False;
+    end;
+    Inc(LIdx);
+  end;
+end;
+
+function IsDottedIdent(const AText: string): Boolean;
+var
+  LIdx: Integer;
+  LAtStart: Boolean;
+begin
+  Result := False;
+  LAtStart := True;
+  for LIdx := 1 to Length(AText) do
+    if LAtStart then
+    begin
+      if not IsIdentStart(AText[LIdx]) then
+        Exit;
+      LAtStart := False;
+    end
+    else if AText[LIdx] = '.' then
+      LAtStart := True
+    else if not IsIdentChar(AText[LIdx]) then
+      Exit;
+  Result := (AText <> '') and not LAtStart;
+end;
+
+function TypeAliasesOf(const ATree: TPasTree): TTypeAliases;
+const
+  // `TFoo = class;` and friends: a forward declaration, not an alias.
+  cNotAliases: array[0..11] of string = ('class', 'interface',
+    'dispinterface', 'record', 'object', 'packed', 'set', 'array', 'file',
+    'type', 'procedure', 'function');
+var
+  LIdx, LEq: Integer;
+  LText, LLeft, LRight, LTarget: string;
+begin
+  Result := TTypeAliases.Create;
+  for LIdx := 0 to High(ATree.Nodes) do
+  begin
+    if ATree.Nodes[LIdx].Kind <> nkTypeDecl then
+      Continue;
+    if ChildOfKind(ATree, LIdx, nkGenericParams) <> NIL_NODE then
+      Continue;
+    LText := Trim(StripComments(ATree.NodeSpanText(LIdx)));
+    LEq := Pos('=', LText);
+    if LEq = 0 then
+      Continue;
+    LLeft := Trim(Copy(LText, 1, LEq - 1));
+    LRight := Trim(Copy(LText, LEq + 1, MaxInt));
+    if LRight.EndsWith(';') then
+      LRight := Trim(Copy(LRight, 1, Length(LRight) - 1));
+    if (Pos('.', LLeft) > 0) or not IsDottedIdent(LLeft) or
+       not IsDottedIdent(LRight) then
+      Continue;
+    LTarget := NormTypeText(LRight, nil);
+    if MatchText(LTarget, cNotAliases) then
+      Continue;
+    LLeft := LowerCase(LLeft).Replace('&', '');
+    if LLeft <> LTarget then
+      Result.AddOrSetValue(LLeft, LTarget);
+  end;
+end;
+
+function HeaderTailText(const ATree: TPasTree; ARoutine,
+  ANameLast: Integer): string;
+var
+  LChild, LTailEnd: Integer;
+begin
+  Result := '';
+  LTailEnd := ANameLast;
+  LChild := ATree.Nodes[ARoutine].FirstChild;
+  while LChild <> NIL_NODE do
+  begin
+    case ATree.Nodes[LChild].Kind of
+      nkRoutineBody, nkDirective, nkAttrGroup: ;
+    else
+      if (ATree.NodeLeftmostVis(LChild) > ANameLast) and
+         (ATree.Nodes[LChild].LastToken > LTailEnd) then
+        LTailEnd := ATree.Nodes[LChild].LastToken;
+    end;
+    LChild := ATree.Nodes[LChild].NextSibling;
+  end;
+  if LTailEnd > ANameLast then
+    Result := RawSpan(ATree, ANameLast + 1, LTailEnd);
+end;
+
+procedure SplitHeaderTail(const ATail: string; out AParams, AResult: string;
+  out AHasList: Boolean);
+var
+  LText: string;
+  LIdx, LDepth: Integer;
+  LQuote: Boolean;
+begin
+  AParams := '';
+  AResult := '';
+  AHasList := False;
+  LText := Trim(ATail);
+  if LText.StartsWith('(') then
+  begin
+    AHasList := True;
+    LDepth := 0;
+    LQuote := False;
+    for LIdx := 1 to Length(LText) do
+    begin
+      if LQuote then
+      begin
+        if LText[LIdx] = '''' then
+          LQuote := False;
+        Continue;
+      end;
+      case LText[LIdx] of
+        '''':
+          LQuote := True;
+        '(', '[':
+          Inc(LDepth);
+        ')', ']':
+          begin
+            Dec(LDepth);
+            if LDepth = 0 then
+            begin
+              AParams := Trim(Copy(LText, 2, LIdx - 2));
+              LText := Trim(Copy(LText, LIdx + 1, MaxInt));
+              Break;
+            end;
+          end;
+      end;
+    end;
+  end;
+  if LText.StartsWith(':') then
+    AResult := Trim(Copy(LText, 2, MaxInt));
+end;
+
+function SplitParamGroups(const AParams: string): TArray<string>;
+var
+  LIdx, LDepth, LStart: Integer;
+  LQuote: Boolean;
+  LPiece: string;
+begin
+  Result := nil;
+  LDepth := 0;
+  LQuote := False;
+  LStart := 1;
+  for LIdx := 1 to Length(AParams) + 1 do
+  begin
+    if LIdx <= Length(AParams) then
+    begin
+      if LQuote then
+      begin
+        if AParams[LIdx] = '''' then
+          LQuote := False;
+        Continue;
+      end;
+      case AParams[LIdx] of
+        '''':
+          begin
+            LQuote := True;
+            Continue;
+          end;
+        '(', '[':
+          begin
+            Inc(LDepth);
+            Continue;
+          end;
+        ')', ']':
+          begin
+            Dec(LDepth);
+            Continue;
+          end;
+        ';':
+          if LDepth <> 0 then
+            Continue;
+      else
+        Continue;
+      end;
+    end;
+    LPiece := Trim(Copy(AParams, LStart, LIdx - LStart));
+    if LPiece <> '' then
+      Result := Result + [LPiece];
+    LStart := LIdx + 1;
+  end;
+end;
+
+{ A type chain as an identity: lowercase, no blanks, and each type
+  parameter list reduced to its COUNT - `TMap<K, V>.TNode<N>` ->
+  `tmap<2>.tnode<1>`. The count and not nothing: `TSameName` and
+  `TSameName<T>` are two types, and keyed alike the body of one was taken
+  for the other's (the 2026-12-11 audit). The count and not the names: the
+  declaration and the body may name the parameters differently. }
+function TypeKeyOf(const AChain: string): string;
+var
+  LIdx, LDepth, LArgs: Integer;
+begin
+  Result := '';
+  LDepth := 0;
+  LArgs := 0;
+  for LIdx := 1 to Length(AChain) do
+    case AChain[LIdx] of
+      '<':
+        begin
+          if LDepth = 0 then
+            LArgs := 1;
+          Inc(LDepth);
+        end;
+      '>':
+        begin
+          Dec(LDepth);
+          if LDepth = 0 then
+            Result := Result + '<' + IntToStr(LArgs) + '>';
+        end;
+      ',', ';':
+        if LDepth = 1 then
+          Inc(LArgs);
+      ' ', #9, #10, #13:
+        ;
+    else
+      if LDepth = 0 then
+        Result := Result + LowerCase(AChain[LIdx]);
+    end;
 end;
 
 { The parameter list as the IMPLEMENTATION must write it: the declaration's
@@ -677,8 +1253,64 @@ end;
 
 function MakeKey(const AChain, AName, AParams: string): string;
 begin
-  Result := LowerCase(StripGenerics(AChain)) + '.' + NameKey(AName) +
-    '(' + AParams + ')';
+  Result := TypeKeyOf(AChain) + '.' + NameKey(AName) + '(' + AParams + ')';
+end;
+
+{ A body that leaves its parameter list out: nothing after the name, not
+  even a result type - `function TFoo.Bar: Integer;` over a declaration with
+  parameters is E2037, a different routine, while `function TFoo.Bar;` is its
+  body (dcc 37.0). }
+function IsBareBody(const ATree: TPasTree; ARoutine,
+  ANameLast: Integer): Boolean;
+begin
+  Result := Trim(StripComments(HeaderTailText(ATree, ARoutine,
+    ANameLast))) = '';
+end;
+
+{ The routine word - `procedure`, `function`, `constructor`, `operator` -
+  lowercased; what is in front of it (attributes) is not. }
+function RoutineWord(const ATree: TPasTree; ARoutine,
+  ANameFirst: Integer): string;
+var
+  LParts: TArray<string>;
+begin
+  Result := '';
+  LParts := LowerCase(Flatten(StripComments(RawSpan(ATree,
+    ATree.NodeLeftmostVis(ARoutine), ANameFirst - 1)))).Split([' ']);
+  if Length(LParts) > 0 then
+    Result := LParts[High(LParts)];
+end;
+
+{ A routine's full identity, and in ANameOnly the part of it without the
+  parameters - what a body that leaves its parameter list out (`procedure
+  TFoo.Bar;`, legal for a routine that is not overloaded) is matched by.
+
+  Two additions to chain + name + parameter types, each a pair dcc keeps
+  apart and the key did not (the 2026-12-11 audit, E2065 each): `class
+  constructor Create` and `constructor Create` are two routines, so a class
+  constructor or destructor carries `class` in its name; and a conversion
+  operator may be overloaded by its result alone (`Implicit(const A: TRec):
+  Integer` and `...: string`), so an operator carries its result type. }
+function RoutineKey(const ATree: TPasTree; ARoutine, ANameFirst,
+  ANameLast: Integer; const AChain, AName: string; AAliases: TTypeAliases;
+  out ANameOnly: string): string;
+var
+  LWord, LParams, LResult: string;
+  LHasList: Boolean;
+begin
+  LWord := RoutineWord(ATree, ARoutine, ANameFirst);
+  ANameOnly := TypeKeyOf(AChain) + '.';
+  if (ATree.Nodes[ARoutine].Aux = 1) and
+     ((LWord = 'constructor') or (LWord = 'destructor')) then
+    ANameOnly := ANameOnly + 'class ';
+  ANameOnly := ANameOnly + NameKey(AName);
+  Result := ANameOnly + '(' + ParamsKey(ATree, ARoutine, AAliases) + ')';
+  if LWord = 'operator' then
+  begin
+    SplitHeaderTail(StripComments(HeaderTailText(ATree, ARoutine, ANameLast)),
+      LParams, LResult, LHasList);
+    Result := Result + ':' + NormTypeText(LResult, AAliases);
+  end;
 end;
 
 { The enclosing type's name as the implementation must qualify it, generic
@@ -783,10 +1415,19 @@ end;
   directive the body carries. A body may legally carry a calling convention -
   `procedure TFoo.Bar; stdcall;` - and a declaration that omits it does not
   merely lose a word, it declares a different convention to every caller. What
-  the body could carry, the declaration must. }
+  the body could carry, the declaration must. The same for DEFAULT VALUES:
+  a body with no declaration may carry them, and a declaration written
+  without them is E2037 against that body (the 2026-12-11 audit); only the
+  implementation direction removes them (E2226).
+
+  COMMENTS GO, and a header too long for one line stays on several. The
+  parameter list is joined onto one line, and a `//` comment inside it would
+  then swallow the rest of the header (E2029); a 24-parameter declaration
+  joined is a line dcc refuses (F2069) - WrapLongHeader. }
 function BuildHeader(const ATree: TPasTree; ARoutine, ANameFirst,
   ANameLast: Integer; const AChain, AOwnName: string;
-  AKeepDirectives: Boolean; out ANameOffset: Integer): string; overload;
+  AKeepDirectives: Boolean; const AEol: string;
+  out ANameOffset: Integer): string; overload;
 var
   LChild, LTailEnd: Integer;
   LHead, LTail, LDirs, LNameText: string;
@@ -804,9 +1445,9 @@ begin
   // header has to put it back, or a class method comes out as an instance one
   // (first live run, 2026-08-23: `class function TBase.Make` lost its class).
   if ATree.Nodes[ARoutine].Aux = 1 then
-    LHead := 'class ' + Flatten(LHead)
+    LHead := 'class ' + CleanHeaderText(LHead)
   else
-    LHead := Flatten(LHead);
+    LHead := CleanHeaderText(LHead);
   LHead := LHead + ' ';
   // Parameter list and result type: every child past the name that is not a
   // directive and not a body.
@@ -819,7 +1460,8 @@ begin
       nkRoutineBody: ;
       nkDirective:
         if AKeepDirectives then
-          LDirs := LDirs + ' ' + Flatten(ATree.NodeSpanText(LChild)) + ';';
+          LDirs := LDirs + ' ' +
+            CleanHeaderText(ATree.NodeSpanText(LChild)) + ';';
     else
       if (ATree.NodeLeftmostVis(LChild) > ANameLast) and
          (ATree.Nodes[LChild].LastToken > LTailEnd) then
@@ -829,7 +1471,11 @@ begin
   end;
   LTail := '';
   if LTailEnd > ANameLast then
-    LTail := StripDefaults(Flatten(RawSpan(ATree, ANameLast + 1, LTailEnd)));
+  begin
+    LTail := CleanHeaderText(RawSpan(ATree, ANameLast + 1, LTailEnd));
+    if not AKeepDirectives then
+      LTail := StripDefaults(LTail);
+  end;
   // The name text: the whole dotted span as written, UNLESS the caller hands
   // over just its own last segment - a member DECLARATION does not repeat the
   // type's name the way an implementation must (see ClassCompleteFor's orphan
@@ -845,18 +1491,19 @@ begin
   // in front of it). Past the chain too: `TFoo.Bar` is the implementation's
   // name and `Bar` is what a reader looks for.
   ANameOffset := Length(LHead) + Length(AChain);
-  Result := LHead + AChain + LNameText + LTail + ';' + LDirs;
+  Result := WrapLongHeader(LHead + AChain + LNameText + LTail + ';' + LDirs,
+    AEol);
 end;
 
 { The one-result form: an IMPLEMENTATION header, so no directives - see the
   direction note above. }
 function BuildHeader(const ATree: TPasTree; ARoutine, ANameFirst,
-  ANameLast: Integer; const AChain: string): string; overload;
+  ANameLast: Integer; const AChain, AEol: string): string; overload;
 var
   LUnused: Integer;
 begin
   Result := BuildHeader(ATree, ARoutine, ANameFirst, ANameLast, AChain, '',
-    {AKeepDirectives} False, LUnused);
+    {AKeepDirectives} False, AEol, LUnused);
 end;
 
 { ---- property accessors (the second half of class completion) ------------- }
@@ -883,16 +1530,32 @@ end;
 
 { Every name the type declares itself: fields, methods, properties, nested
   types and constants. What an accessor specifier is checked against - if the
-  name is already here, there is nothing to generate, whatever it names. }
+  name is already here, there is nothing to generate, whatever it names.
+
+  AFromDescendant: the type is an ANCESTOR of the one being completed, and
+  its `strict private` members are invisible from there even in one unit -
+  `read FHidden` over an ancestor's strict private FHidden is E2168, not a
+  name to point at (the 2026-12-11 audit). }
 procedure CollectMemberNames(const ATree: TPasTree; ATypeNode: Integer;
-  ANames: TDictionary<string, Boolean>);
+  ANames: TDictionary<string, Boolean>; AFromDescendant: Boolean = False);
 var
   LChild, LSub, LFirstVis, LLastVis: Integer;
   LSegments: TArray<string>;
+  LHidden: Boolean;
 begin
+  LHidden := False;
   LChild := ATree.Nodes[ATypeNode].FirstChild;
   while LChild <> NIL_NODE do
   begin
+    if ATree.Nodes[LChild].Kind = nkVisibility then
+      LHidden := AFromDescendant and
+        LowerCase(Flatten(ATree.NodeSpanText(LChild))).StartsWith(
+          'strict private');
+    if LHidden then
+    begin
+      LChild := ATree.Nodes[LChild].NextSibling;
+      Continue;
+    end;
     case ATree.Nodes[LChild].Kind of
       nkRoutine:
         if RoutineName(ATree, LChild, LFirstVis, LLastVis, LSegments) and
@@ -923,7 +1586,7 @@ begin
         // A `var` or `class var` section inside the type holds its fields
         // one level down; without this, `read FCount` on a class var would
         // declare FCount a second time.
-        CollectMemberNames(ATree, LChild, ANames);
+        CollectMemberNames(ATree, LChild, ANames, AFromDescendant);
     end;
     LChild := ATree.Nodes[LChild].NextSibling;
   end;
@@ -1078,7 +1741,8 @@ end;
 { Does the property already say how to read or write it? A property with
   NEITHER is the one class completion has to finish; one with either is the
   author's decision (a read-only property is a design, not an omission) and is
-  left exactly as written. }
+  left exactly as written. A `dispid` counts too: a dispinterface property is
+  complete with it alone, and `read`/`write` there is E2231. }
 function PropertyHasAccessor(const ATree: TPasTree; AProp: Integer): Boolean;
 var
   LChild: Integer;
@@ -1092,7 +1756,8 @@ begin
     begin
       LWord := ATree.NodeText(LChild);
       if SameText(LWord, 'read') or SameText(LWord, 'write') or
-         SameText(LWord, 'readonly') or SameText(LWord, 'writeonly') then
+         SameText(LWord, 'readonly') or SameText(LWord, 'writeonly') or
+         SameText(LWord, 'dispid') then
         Exit(True);
     end;
     LChild := ATree.Nodes[LChild].NextSibling;
@@ -1196,7 +1861,21 @@ end;
   class var one after the whole run.
 
   An INTERFACE has no visibility sections and no fields: its members go after
-  its last one. }
+  its last one.
+
+  ADEADLINE overrides all of that: the first property naming a member being
+  written, and dcc wants a property's accessors declared AHEAD of it (E2168).
+  Until the 2026-12-11 audit the members went after the property in six
+  shapes - a private section below the public one, a type with no sections,
+  a record, a helper, an interface, a variant record (whose variant part
+  must also stay last). Now only a private section that starts before the
+  deadline is used, and only its members before it; failing that, a new
+  `private` ahead of the first section when that is before the deadline;
+  failing that - the property sits in the type's leading part, before any
+  section - the members join that leading part without a section of their
+  own: fields after its leading fields (or at the very top), methods right
+  in front of the property. A `private` written there would make the
+  property and everything after it private too. }
 type
   TMemberAnchors = record
     NewSection: Boolean;
@@ -1229,38 +1908,102 @@ begin
 end;
 
 function MemberAnchorsOf(const ATree: TPasTree; ATypeNode: Integer;
-  AAllowSection: Boolean; out AAnchors: TMemberAnchors): Boolean;
+  AAllowSection: Boolean; ADeadline: Integer;
+  out AAnchors: TMemberAnchors): Boolean;
 var
   LChild, LAnchor, LFirstSection, LPrivVis, LPrivAnchor, LInst, LAll,
-    LFirstMember, LVisIdx: Integer;
+    LFirstMember, LVisIdx, LDeadVis: Integer;
   LSeenClassVar, LInPrivate: Boolean;
+
+  { Fields: after the leading run of fields that starts at AFirst - or,
+    when there is none, just past AFallbackVis. }
+  function PlaceFields(AFirst, AFallbackVis: Integer): Boolean;
+  begin
+    LInst := NIL_NODE;
+    LAll := NIL_NODE;
+    LSeenClassVar := False;
+    LChild := AFirst;
+    while (LChild <> NIL_NODE) and
+          (ATree.NodeLeftmostVis(LChild) < LDeadVis) do
+    begin
+      case ATree.Nodes[LChild].Kind of
+        nkAttrGroup:
+          ;
+        nkVarDecl:
+          begin
+            if not LSeenClassVar then
+              LInst := LChild;
+            LAll := LChild;
+          end;
+        nkVarSec:
+          begin
+            if ATree.Nodes[LChild].Aux = 1 then
+              LSeenClassVar := True
+            else if not LSeenClassVar then
+              LInst := LChild;
+            LAll := LChild;
+          end;
+      else
+        Break;
+      end;
+      LChild := ATree.Nodes[LChild].NextSibling;
+    end;
+    if LInst <> NIL_NODE then
+      LVisIdx := PastSemicolon(ATree, ATree.Nodes[LInst].LastToken)
+    else
+      LVisIdx := AFallbackVis;
+    if not VisLineCol(ATree, LVisIdx, True, AAnchors.FieldLine,
+      AAnchors.FieldCol) then
+      Exit(False);
+    if LAll <> NIL_NODE then
+      LVisIdx := PastSemicolon(ATree, ATree.Nodes[LAll].LastToken)
+    else
+      LVisIdx := AFallbackVis;
+    Result := VisLineCol(ATree, LVisIdx, True, AAnchors.ClassFieldLine,
+      AAnchors.ClassFieldCol);
+  end;
+
 begin
   Result := False;
   AAnchors := Default(TMemberAnchors);
+  LDeadVis := MaxInt;
+  if ADeadline <> NIL_NODE then
+    LDeadVis := ATree.NodeLeftmostVis(ADeadline);
   if not AAllowSection then
   begin
     // After the LAST member, exactly as the private branch does - not in front
     // of the type's `end`, which would leave `end` sitting on the same line as
-    // the last thing we wrote.
+    // the last thing we wrote. The last one BEFORE the deadline: an
+    // interface's accessors precede the property too.
     LAnchor := NIL_NODE;
     LChild := ATree.Nodes[ATypeNode].FirstChild;
-    while LChild <> NIL_NODE do
+    while (LChild <> NIL_NODE) and
+          (ATree.NodeLeftmostVis(LChild) < LDeadVis) do
     begin
       // An attribute group is skipped for the reason the private walk
       // below gives.
       if not (ATree.Nodes[LChild].Kind in [nkVisibility, nkGuid,
-         nkAttrGroup]) then
+         nkAttrGroup, nkIdent, nkMember, nkGenericParams]) then
         LAnchor := LChild;
       LChild := ATree.Nodes[LChild].NextSibling;
     end;
     if LAnchor = NIL_NODE then
-      Exit;   // an empty interface has no property to need an accessor
+    begin
+      if ADeadline = NIL_NODE then
+        Exit;   // an empty interface has no property to need an accessor
+      // Nothing ahead of the property but the GUID or the type's head:
+      // right in front of it.
+      AAnchors.Indent := IndentOfToken(ATree, LDeadVis);
+      Exit(VisLineCol(ATree, LDeadVis - 1, True, AAnchors.Line,
+        AAnchors.Col));
+    end;
     AAnchors.Indent := IndentOfToken(ATree, ATree.NodeLeftmostVis(LAnchor));
     Exit(VisLineCol(ATree, PastSemicolon(ATree, ATree.Nodes[LAnchor].LastToken),
       True, AAnchors.Line, AAnchors.Col));
   end;
   // The last private section (1 = private in the parser's map, `strict`
   // included) and the last member under it; the first section of any kind.
+  // Everything from the deadline on is out of reach.
   LFirstSection := NIL_NODE;
   LPrivVis := NIL_NODE;
   LPrivAnchor := NIL_NODE;
@@ -1272,6 +2015,8 @@ begin
     begin
       if LFirstSection = NIL_NODE then
         LFirstSection := LChild;
+      if ATree.NodeLeftmostVis(LChild) >= LDeadVis then
+        Break;
       LInPrivate := ATree.Nodes[LChild].Aux = 1;
       if LInPrivate then
       begin
@@ -1283,9 +2028,42 @@ begin
     // PasTree 0.77.0 a group after a `var` / `const` section is a sibling of
     // the members rather than inside the section - anchoring on it would put
     // the new method between the group and the member it decorates.
+    else if ATree.NodeLeftmostVis(LChild) >= LDeadVis then
+    begin
+      // Past the deadline: still worth knowing whether a section follows.
+      while (LChild <> NIL_NODE) and (LFirstSection = NIL_NODE) do
+      begin
+        if ATree.Nodes[LChild].Kind = nkVisibility then
+          LFirstSection := LChild;
+        LChild := ATree.Nodes[LChild].NextSibling;
+      end;
+      Break;
+    end
     else if LInPrivate and (ATree.Nodes[LChild].Kind <> nkAttrGroup) then
       LPrivAnchor := LChild;
     LChild := ATree.Nodes[LChild].NextSibling;
+  end;
+  if (LPrivVis = NIL_NODE) and (ADeadline <> NIL_NODE) and
+     ((LFirstSection = NIL_NODE) or
+      (ATree.NodeLeftmostVis(LFirstSection) >= LDeadVis)) then
+  begin
+    // The property is in the type's leading part, ahead of every section:
+    // the members join that part (see the header) - fields after its
+    // leading fields, methods right in front of the property.
+    LFirstMember := ATree.Nodes[ATypeNode].FirstChild;
+    while (LFirstMember <> NIL_NODE) and (ATree.Nodes[LFirstMember].Kind in
+          [nkIdent, nkMember, nkGenericParams, nkGuid, nkAttrGroup]) do
+      LFirstMember := ATree.Nodes[LFirstMember].NextSibling;
+    if LFirstMember = NIL_NODE then
+      Exit;
+    AAnchors.Indent := IndentOfToken(ATree, LDeadVis);
+    if not VisLineCol(ATree, LDeadVis - 1, True, AAnchors.Line,
+      AAnchors.Col) then
+      Exit;
+    AAnchors.FieldIndent := IndentOfToken(ATree,
+      ATree.NodeLeftmostVis(LFirstMember));
+    Exit(PlaceFields(LFirstMember,
+      ATree.NodeLeftmostVis(LFirstMember) - 1));
   end;
   if LPrivVis = NIL_NODE then
   begin
@@ -1323,52 +2101,12 @@ begin
   if not VisLineCol(ATree, LVisIdx, True, AAnchors.Line, AAnchors.Col) then
     Exit;
   // Fields: the leading run of the same section.
-  LInst := NIL_NODE;
-  LAll := NIL_NODE;
-  LSeenClassVar := False;
-  LChild := LFirstMember;
-  while LChild <> NIL_NODE do
-  begin
-    case ATree.Nodes[LChild].Kind of
-      nkAttrGroup:
-        ;
-      nkVarDecl:
-        begin
-          if not LSeenClassVar then
-            LInst := LChild;
-          LAll := LChild;
-        end;
-      nkVarSec:
-        begin
-          if ATree.Nodes[LChild].Aux = 1 then
-            LSeenClassVar := True
-          else if not LSeenClassVar then
-            LInst := LChild;
-          LAll := LChild;
-        end;
-    else
-      Break;
-    end;
-    LChild := ATree.Nodes[LChild].NextSibling;
-  end;
   if LFirstMember <> NIL_NODE then
     AAnchors.FieldIndent := IndentOfToken(ATree,
       ATree.NodeLeftmostVis(LFirstMember))
   else
     AAnchors.FieldIndent := AAnchors.Indent;
-  if LInst <> NIL_NODE then
-    LVisIdx := PastSemicolon(ATree, ATree.Nodes[LInst].LastToken)
-  else
-    LVisIdx := ATree.Nodes[LPrivVis].LastToken;
-  if not VisLineCol(ATree, LVisIdx, True, AAnchors.FieldLine,
-    AAnchors.FieldCol) then
-    Exit;
-  if LAll <> NIL_NODE then
-    LVisIdx := PastSemicolon(ATree, ATree.Nodes[LAll].LastToken)
-  else
-    LVisIdx := ATree.Nodes[LPrivVis].LastToken;
-  Result := VisLineCol(ATree, LVisIdx, True, AAnchors.ClassFieldLine,
-    AAnchors.ClassFieldCol);
+  Result := PlaceFields(LFirstMember, ATree.Nodes[LPrivVis].LastToken);
 end;
 
 { The order two edits go in when they are at the SAME position - and they can
@@ -1733,7 +2471,7 @@ begin
       Result := False;
       Continue;
     end;
-    CollectMemberNames(ATree, LNode, ANames);
+    CollectMemberNames(ATree, LNode, ANames, {AFromDescendant} True);
     if not WalkAncestors(ATree, LNode, ATypeByKey, ANames, ASeen) then
       Result := False;
   end;
@@ -1812,8 +2550,10 @@ begin
         sLineBreak;
   end;
   // Header, `begin`, then the body line.
+  // A header too long for one line is several (WrapLongHeader).
   if AAnchor.CaretOffset < 0 then
-    AAnchor.CaretOffset := LineBreaksIn(AAnchor.Text) + 2;
+    AAnchor.CaretOffset := LineBreaksIn(AAnchor.Text) +
+      LineBreaksIn(ACand.Header) + 2;
   AAnchor.Text := AAnchor.Text + ACand.Header + sLineBreak + 'begin' +
     sLineBreak + '  ' + ACand.BodyLine + sLineBreak + 'end;';
   if AAnchor.Before then
@@ -2066,6 +2806,29 @@ var
   LTypeByKey: TDictionary<string, Integer>;
   LSeen: TDictionary<string, Boolean>;
   LAncestorsUnknown: Boolean;
+  // ---- identities (RoutineKey)
+  LAliases: TTypeAliases;
+  LEol, LNameOnly, LScopeNameOnly: string;
+  // Bodies that leave their parameter list out, by name: each implements
+  // the declaration of that name (dcc allows it for one not overloaded).
+  LBareImpls: TDictionary<string, Boolean>;
+  // Every declared routine's name-only key.
+  LDeclaredNames: TDictionary<string, Boolean>;
+  LBareScope: Boolean;
+  // The first property that names a member being written: the members go
+  // ahead of it (MemberAnchorsOf).
+  LDeadline, LTextBefore: Integer;
+  LPropDisplay: string;
+
+  { Has the declaration with AKey (name-only ANameOnly) a body? Its own
+    exactly, or a body of its name with no parameter list - unless that body
+    belongs to a parameterless declaration of the same name. }
+  function IsImplemented(const AKey, ANameOnly: string): Boolean;
+  begin
+    Result := LImpls.ContainsKey(AKey) or
+      (LBareImpls.ContainsKey(ANameOnly) and
+       not LDeclaredKeys.ContainsKey(ANameOnly + '()'));
+  end;
 
   procedure AddLine(var AText: string; const ALine: string);
   begin
@@ -2103,7 +2866,14 @@ var
     if LIsInterface then
       Exit;
     LAccessor := Default(TDeclCandidate);
-    LAccessor.Key := MakeKey(LChain, AName, '');
+    // Keyed by the parameters it is declared with, like any declaration: an
+    // indexed accessor's body names its index.
+    if SameText(AWord, 'read') then
+      LAccessor.Key := MakeKey(LChain, AName,
+        ParamsKeyOfText(LIndexParams, LAliases))
+    else
+      LAccessor.Key := MakeKey(LChain, AName, ParamsKeyOfText(LIndexParams +
+        '; const Value: ' + LPropType, LAliases));
     LAccessor.TypeKey := LTypeKey;
     LAccessor.Name := LChain + '.' + AName;
     LAccessor.Chain := LChain;
@@ -2138,6 +2908,10 @@ begin
   LSites := TList<TImplSite>.Create;
   LSiteByKey := TDictionary<string, Integer>.Create;
   LNew := TList<Integer>.Create;
+  LBareImpls := TDictionary<string, Boolean>.Create;
+  LDeclaredNames := TDictionary<string, Boolean>.Create;
+  LAliases := TypeAliasesOf(ATree);
+  LEol := DocumentEol(ATree);
   try
     { THE SCOPE: the type the caret is in, or the one free routine it is in.
       Not the whole unit - that was the first design (one answer per file,
@@ -2164,6 +2938,21 @@ begin
           LBestNode := LIdx;
           LBestSize := LSize;
         end;
+      // A NESTED routine is part of the one it is nested in: the caret in
+      // a helper inside `TFoo.Bar` is in TFoo.Bar, and in one inside a free
+      // routine is in that routine. Climbed to the outermost, since the
+      // nested one has no scope of its own (it was "not in a class or a
+      // routine" until the 2026-12-11 audit).
+      if LBestNode <> NIL_NODE then
+      begin
+        LIdx := ATree.Nodes[LBestNode].Parent;
+        while LIdx <> NIL_NODE do
+        begin
+          if ATree.Nodes[LIdx].Kind = nkRoutine then
+            LBestNode := LIdx;
+          LIdx := ATree.Nodes[LIdx].Parent;
+        end;
+      end;
       LSkip := False;
       LChain := '';
       if LBestNode <> NIL_NODE then
@@ -2179,14 +2968,16 @@ begin
           else
           begin
             LScopeIsRoutine := True;
-            LScopeKey := MakeKey('', LSegments[0],
-              ParamsKey(ATree, LBestNode));
+            LScopeKey := RoutineKey(ATree, LBestNode, LNameFirst, LNameLast,
+              '', LSegments[0], LAliases, LScopeNameOnly);
             LScopeName := LSegments[0];
           end;
         end;
       end;
       // No routine, or one whose type the walk could not name (an
-      // interface's method, a nested routine): the innermost TYPE, then.
+      // interface's method): the innermost TYPE, then. Its span starts at
+      // its NAME - `TFirst = class(...)` - not at the `class` keyword the
+      // type node starts at: the caret on the name is in the class.
       if (LChain = '') and not LScopeIsRoutine then
       begin
         LBestNode := NIL_NODE;
@@ -2194,7 +2985,11 @@ begin
         for LIdx := 0 to High(ATree.Nodes) do
           if (ATree.Nodes[LIdx].Kind in [nkClassType, nkRecordType,
                nkObjectType, nkHelperType, nkInterfaceType]) and
-             NodeContains(ATree, LIdx, APasLine, APasCol, LSize) and
+             (NodeContains(ATree, LIdx, APasLine, APasCol, LSize) or
+              ((ATree.Nodes[LIdx].Parent <> NIL_NODE) and
+               (ATree.Nodes[ATree.Nodes[LIdx].Parent].Kind = nkTypeDecl) and
+               NodeContains(ATree, ATree.Nodes[LIdx].Parent, APasLine,
+                 APasCol, LSize))) and
              (LSize < LBestSize) then
           begin
             LBestNode := LIdx;
@@ -2218,10 +3013,11 @@ begin
             + 'class or a routine - nothing to complete';
           Exit;
         end;
-        LScopeKey := LowerCase(StripGenerics(LChain));
+        LScopeKey := TypeKeyOf(LChain);
         LScopeName := LChain;
       end;
     end;
+    LBareScope := False;
 
     LHasFreeOrphan := False;
     for LIdx := 0 to High(ATree.Nodes) do
@@ -2240,15 +3036,29 @@ begin
         LChain := '';
         if LDots > 1 then
           LChain := string.Join('.', LSegments, 0, LDots - 1);
-        LKey := MakeKey(LChain, LSegments[LDots - 1], ParamsKey(ATree, LIdx));
-        LImpls.AddOrSetValue(LKey, True);
+        LKey := RoutineKey(ATree, LIdx, LNameFirst, LNameLast, LChain,
+          LSegments[LDots - 1], LAliases, LNameOnly);
         // A neighbour for new bodies - unless it is nested in another body
         // (TypeChain says so), which is nobody's neighbour at unit level.
         TypeChain(ATree, LIdx, LSkip);
-        if not LSkip and ImplSiteOf(ATree, LIdx, LSite) then
+        if LSkip then
+        begin
+          // A nested routine implements nothing at unit level: its key must
+          // not answer for a method or a free routine of the same name.
+          Continue;
+        end;
+        LImpls.AddOrSetValue(LKey, True);
+        // No parameter list at all - `procedure TFoo.Bar;` - is how dcc lets
+        // a body of a routine that is not overloaded leave it out; such a
+        // body implements the declaration of its name, whatever its
+        // parameters (a second body and declaration until the 2026-12-11
+        // audit).
+        if IsBareBody(ATree, LIdx, LNameLast) then
+          LBareImpls.AddOrSetValue(LNameOnly, True);
+        if ImplSiteOf(ATree, LIdx, LSite) then
         begin
           LSite.Key := LKey;
-          LSite.TypeKey := LowerCase(StripGenerics(LChain));
+          LSite.TypeKey := TypeKeyOf(LChain);
           LSite.NameLower := LowerCase(StripGenerics(LSegments[LDots - 1]));
           if not LSiteByKey.ContainsKey(LKey) then
             LSiteByKey.Add(LKey, LSites.Count);
@@ -2266,22 +3076,28 @@ begin
         begin
           LOrphanCand := Default(TOrphanCandidate);
           LOrphanCand.Key := LKey;
-          LOrphanCand.TypeKey := LowerCase(StripGenerics(LChain));
+          LOrphanCand.NameOnly := LNameOnly;
+          LOrphanCand.Bare := IsBareBody(ATree, LIdx, LNameLast);
+          LOrphanCand.TypeKey := TypeKeyOf(LChain);
           LOrphanCand.Header := BuildHeader(ATree, LIdx, LNameFirst, LNameLast,
-            '', LSegments[LDots - 1], {AKeepDirectives} True,
+            '', LSegments[LDots - 1], {AKeepDirectives} True, LEol,
             LOrphanCand.NameOffset);
           if LOrphanCand.Header <> '' then
             LOrphans.Add(LOrphanCand);
         end
-        else if LScopeIsRoutine and not LSkip and (LKey = LScopeKey) then
+        else if LScopeIsRoutine and (LKey = LScopeKey) then
         begin
           // The caret's free routine as a body: a declaration candidate,
           // filtered below once every declaration has been seen.
           LFreeOrphan := Default(TOrphanCandidate);
           LFreeOrphan.Key := LKey;
+          LFreeOrphan.NameOnly := LNameOnly;
+          LFreeOrphan.Bare := IsBareBody(ATree, LIdx, LNameLast);
           LFreeOrphan.Header := BuildHeader(ATree, LIdx, LNameFirst, LNameLast,
-            '', LSegments[0], {AKeepDirectives} True, LFreeOrphan.NameOffset);
+            '', LSegments[0], {AKeepDirectives} True, LEol,
+            LFreeOrphan.NameOffset);
           LHasFreeOrphan := LFreeOrphan.Header <> '';
+          LBareScope := LFreeOrphan.Bare;
         end;
         Continue;
       end;
@@ -2294,8 +3110,10 @@ begin
       // a method resolution, not a routine), so its name is the last segment.
       LName := LSegments[LDots - 1];
       LCand := Default(TDeclCandidate);
-      LCand.Key := MakeKey(LChain, LName, ParamsKey(ATree, LIdx));
-      LCand.TypeKey := LowerCase(StripGenerics(LChain));
+      LCand.Key := RoutineKey(ATree, LIdx, LNameFirst, LNameLast, LChain,
+        LName, LAliases, LNameOnly);
+      LCand.NameOnly := LNameOnly;
+      LCand.TypeKey := TypeKeyOf(LChain);
       LCand.Name := LName;
       if LChain <> '' then
         LCand.Name := LChain + '.' + LName;
@@ -2304,14 +3122,16 @@ begin
       LCand.OrderTok := ATree.NodeLeftmostVis(LIdx);
       LCand.Seq := LDecls.Count;
       if LChain = '' then
-        LCand.Header := BuildHeader(ATree, LIdx, LNameFirst, LNameLast, '')
+        LCand.Header := BuildHeader(ATree, LIdx, LNameFirst, LNameLast, '',
+          LEol)
       else
         LCand.Header := BuildHeader(ATree, LIdx, LNameFirst, LNameLast,
-          LChain + '.');
+          LChain + '.', LEol);
       if LCand.Header = '' then
         Continue;
       LDecls.Add(LCand);
       LDeclaredKeys.AddOrSetValue(LCand.Key, True);
+      LDeclaredNames.AddOrSetValue(LNameOnly, True);
     end;
 
     { Which orphan candidates truly have no declaration anywhere in the unit,
@@ -2323,6 +3143,10 @@ begin
     begin
       LOrphanCand := LOrphans[LOrphanIdx];
       if LDeclaredKeys.ContainsKey(LOrphanCand.Key) then
+        Continue;
+      // A body with no parameter list belongs to the declaration of its name.
+      if LOrphanCand.Bare and LDeclaredNames.ContainsKey(LOrphanCand.NameOnly)
+      then
         Continue;
       // Only the caret's own type gets its orphans back.
       if not LScopeAll and
@@ -2392,7 +3216,7 @@ begin
         LChain := LChain + '.' + LTypeName
       else
         LChain := LTypeName;
-      LTypeKey := LowerCase(StripGenerics(LChain));
+      LTypeKey := TypeKeyOf(LChain);
       // Only the caret's own type - see the scope block above.
       if not LScopeAll and (LScopeIsRoutine or (LTypeKey <> LScopeKey)) then
         Continue;
@@ -2414,6 +3238,7 @@ begin
           LOrphansByType.TryGetValue(LTypeKey, LOrphanGroup);
         if LHasOrphan then
           LMethodText := LOrphanGroup.Header;
+        LDeadline := NIL_NODE;
         LProp := ATree.Nodes[LIdx].FirstChild;
         while LProp <> NIL_NODE do
         begin
@@ -2422,8 +3247,15 @@ begin
             LProp := ATree.Nodes[LProp].NextSibling;
             Continue;
           end;
+          LTextBefore := Length(LFieldText) + Length(LClassFieldText) +
+            Length(LMethodText);
           LPropType := PropertyTypeText(ATree, LProp);
           LIndexParams := PropertyIndexParams(ATree, LProp);
+          // An `index N` SPECIFIER passes N to the accessors as their first
+          // argument - `GetCoord(Index: Integer)`; without the parameter they
+          // are E2008 against the property (the 2026-12-11 audit).
+          if (LIndexParams = '') and HasIndexSpec(ATree, LProp) then
+            LIndexParams := 'Index: Integer';
           { A property with NEITHER read NOR write is the shape the user
             actually types first - `property X: Integer;` - and it does not
             compile until something backs it. Completed the way the native
@@ -2444,7 +3276,13 @@ begin
             LSpecVis := PropertySpecInsertVis(ATree, LProp);
             if (LPropName <> NIL_NODE) and (LSpecVis > 0) then
             begin
-              LName := Flatten(ATree.NodeSpanText(LPropName));
+              LPropDisplay := Flatten(ATree.NodeSpanText(LPropName));
+              // `&Type` is the escape that lets a reserved word be a name;
+              // the names built from it are not reserved and take no `&` -
+              // `F&Type` is E2029 (the 2026-12-11 audit).
+              LName := LPropDisplay;
+              if LName.StartsWith('&') then
+                LName := Copy(LName, 2, MaxInt);
               LBareField := not LIsInterface and
                 (ATree.Nodes[LIdx].Kind <> nkHelperType) and
                 (LIndexParams = '') and not HasIndexSpec(ATree, LProp);
@@ -2488,7 +3326,7 @@ begin
                   LEdit.Line, LEdit.Col);
               LEdit.Text := LSpecText;
               LEdit.Kind := 'spec';
-              LEdit.Name := LChain + '.' + LName;
+              LEdit.Name := LChain + '.' + LPropDisplay;
               LMemberEdits := LMemberEdits + [LEdit];
             end;
           end;
@@ -2559,12 +3397,15 @@ begin
             end;
             LSpec := ATree.Nodes[LSpec].NextSibling;
           end;
+          if (LDeadline = NIL_NODE) and (Length(LFieldText) +
+             Length(LClassFieldText) + Length(LMethodText) > LTextBefore) then
+            LDeadline := LProp;
           LProp := ATree.Nodes[LProp].NextSibling;
         end;
         if (LFieldText = '') and (LClassFieldText = '') and
            (LMethodText = '') then
           Continue;
-        if not MemberAnchorsOf(ATree, LIdx, not LIsInterface,
+        if not MemberAnchorsOf(ATree, LIdx, not LIsInterface, LDeadline,
           LMemberAnchors) then
           Continue;
         if LMemberAnchors.NewSection then
@@ -2658,7 +3499,9 @@ begin
       A routine of the same name declared with OTHER parameters and no
       `overload` is a signature being edited - syncPrototypes' question; a
       second declaration would only be E2004, so it is refused with that. }
-    if LHasFreeOrphan and not LDeclaredKeys.ContainsKey(LScopeKey) then
+    if LHasFreeOrphan and not LDeclaredKeys.ContainsKey(LScopeKey) and
+       not (LBareScope and LDeclaredNames.ContainsKey(LFreeOrphan.NameOnly))
+    then
     begin
       LSameName := False;
       for LIdx := 0 to LDecls.Count - 1 do
@@ -2717,7 +3560,7 @@ begin
         end
         else if LDecls[LIdx].TypeKey <> LScopeKey then
           Continue;
-      if LImpls.ContainsKey(LKey) then
+      if IsImplemented(LKey, LDecls[LIdx].NameOnly) then
         Continue;
       // A duplicate declaration (the same routine declared twice) must not
       // produce two bodies.
@@ -2806,12 +3649,22 @@ begin
     // Ascending by position, which is the order an edit writer can apply.
     TArray.Sort<TLspClassEdit>(Result.Edits,
       TComparer<TLspClassEdit>.Construct(CompareClassEdits));
+    // The text is assembled with sLineBreak; an LF document gets LF. Until
+    // the 2026-12-11 audit every edit carried CRLF into whatever buffer it
+    // was applied to.
+    if LEol <> sLineBreak then
+      for LIdx := 0 to High(Result.Edits) do
+        Result.Edits[LIdx].Text := Result.Edits[LIdx].Text.Replace(
+          sLineBreak, LEol, [rfReplaceAll]);
     Result.Provider := Format(
       'pastree/classComplete: %d to implement, %d member edit(s)',
       [LNew.Count, Length(LMemberEdits)]);
     if LScopeName <> '' then
       Result.Provider := Result.Provider + ' in ' + LScopeName;
   finally
+    LAliases.Free;
+    LDeclaredNames.Free;
+    LBareImpls.Free;
     LNew.Free;
     LSiteByKey.Free;
     LSites.Free;

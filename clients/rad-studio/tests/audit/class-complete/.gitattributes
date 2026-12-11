@@ -1,0 +1,4 @@
+# CcLf.pas is LF-only on purpose: text.audit.json checks that class
+# completion writes the line ends of the document it edits, and every other
+# .pas is CRLF (the root .gitattributes).
+CcLf.pas text eol=lf

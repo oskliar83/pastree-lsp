@@ -4721,20 +4721,23 @@ begin
     'with bodies for the accessors it declared');
   Check(GOk and not GResultJson.Contains('TSemi.Done'),
     'and the one implemented method is still recognised as implemented');
-  // TLast's bare property is the LAST member of its section, so its three
-  // edits share one position and only their ORDER decides what the line reads
-  // as. Specifiers, then the semicolon that closes the declaration, then the
-  // new members - the array order IS the apply order.
+  // TLast's bare property is the LAST member of its section. Until 2026-12-11
+  // the new members went to the end of that section too - below the property,
+  // one position shared with the specifiers and the semicolon - and a field
+  // after a property is E2169. Now nothing goes below the first property that
+  // asked for members: the field and the setter land after FB, ABOVE the
+  // property, and the specifiers and the semicolon (in that order: the array
+  // order IS the apply order) stay at the property's end.
   // Positions RELATIVE to TLast's own specifier edit: the fixture has two
   // semicolon repairs, and the first one belongs to the other class.
   LAt := Pos(' read FYY write SetYY', GResultJson);
-  Check(GOk and (LAt > 0) and (LAt < Pos('procedure SetYY(const Value: Integer);',
-    GResultJson)),
-    'at one position the specifiers go before the new members');
-  Check(GOk and (LAt > 0) and
+  Check(GOk and GResultJson.Contains('"start":{"line":29,"character":16},' +
+    '"end":{"line":29,"character":16}},"newText":"\r\n    procedure SetYY(const Value: Integer);"'),
+    'the new members go above the property, after the section''s field');
+  Check(GOk and (LAt > 0) and (Pos('"newText":";"', GResultJson, LAt) > LAt) and
     (Pos('"newText":";"', GResultJson, LAt) <
-     Pos('procedure SetYY(const Value: Integer);', GResultJson)),
-    'and the semicolon closes the declaration before those members');
+     Pos('procedure TLast.SetYY', GResultJson)),
+    'and the semicolon closes the declaration after its specifiers');
 
   Check(AskAbout('DemoClassCompleteBroken.pas'), 'answered for the broken one');
   Check(GOk and GResultJson.Contains('"count":0'),

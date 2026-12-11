@@ -402,6 +402,35 @@ when it opens with something else) - an instance field ahead of any
 `class var` block in that run, which would make it class-side, a class var
 after the whole run. In a new section, fields come first. See `MemberAnchorsOf`
 in `source/PasLsp.ClassComplete.pas`, the one function both passes call.
+Nothing goes BELOW the first property that asked for members (a field or a
+method after a property is E2168): a `private` section starting below it is
+passed over for a new one above it, and a property in the type's leading part,
+before any section keyword, gets its members in that leading part - fields
+after its fields, methods right above the property - with no section added.
+
+**"Has a body" is dcc's identity, not equal text** (2026-12-11, from the
+audit in `clients/rad-studio/tests/audit/class-complete`). The key of a
+routine is its routine word (a `class constructor` is not a `constructor`),
+its name, and parameter by parameter the modifier and the type, the type
+compared as the compiler compares it: letter case, comments and unit
+qualifiers do not count, nor the unit's own simple aliases (`TInt = Integer`);
+a generic type counts by its arity (`TPair` and `TPair<T>` differ); an
+`operator` adds its result (`Implicit` overloads differ by it alone). A body
+that leaves its parameter list out implements its name, unless the type also
+declares that name without parameters. A routine nested in a body implements
+nothing at unit level. Before, each of these was a second body or a second
+declaration - code dcc rejects.
+
+**The generated text is what dcc reads back.** `//` comments of a multi-line
+declaration are dropped before it is flattened into the body header (E2029
+otherwise); a header over dcc's line limit is broken after a parameter's `;`
+(F2069); `index N` gives the accessors their `Index: Integer`; `&Type` loses
+its `&` in `FType`/`GetType`; a `dispid` property is not bare; a field hidden
+in an ancestor's `strict private` is declared again; every line ends as the
+document's do. Prototype sync shares the key rules: "already in step" means
+dcc accepts the pair as it is, a body without its list is in step with its
+declaration, and a declaration rewritten from its body keeps its defaults
+where the parameter kept its name, or its place and type.
 
 **What the same idea looks like elsewhere.** IntelliJ-family IDEs and
 rust-analyzer both offer the orphan-implementation direction as a quick-fix
