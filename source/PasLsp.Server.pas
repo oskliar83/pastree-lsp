@@ -1767,6 +1767,11 @@ begin
   // Carried by the project object, so the incremental CreateForModule path
   // below inherits it.
   FSession.SetReportUnresolvedMembers(True);
+  // E2361 / E2362: a private or protected member reached from where dcc
+  // refuses it. The library keeps the check opt-in; an editor that left
+  // such an access unmarked showed code as clean that does not compile
+  // (Alex, 2026-12-12). The same in NewConfiguredProject.
+  FSession.SetReportVisibility(True);
   FSession.SetReportUndeclaredBehindMissingUnits(FUndeclaredBehindMissing);
   // dcc's hints and warnings, and the code page its string conversion
   // warnings are decided by. Carried by the project object like the two
@@ -3442,6 +3447,7 @@ begin
     Result.SetNamespaces(FNamespaces);
     Result.SetPackages(FPackages);
     Result.ReportUnresolvedMembers := True;
+    Result.ReportVisibility := True;
     Result.ReportUndeclaredBehindMissingUnits := FUndeclaredBehindMissing;
     Result.ReportOptions := FReportOptions;
     Result.CodePage := FCodePage;
@@ -4616,6 +4622,40 @@ var
         AModel.Tree.Source.Files[0].IdentTokenAt(LOff);
   end;
 
+  { The LITERAL OR WORD a diagnostic stands on, when no name was found
+    there: `Ch := 'ab'` (E2010), `Bt := 300` (E1012) and `B := not S`
+    (E2015) drew a one-character stub under the first quote, digit and
+    letter, where a name gets its whole length (the 0.96.5 audit). Only a
+    token that STARTS at the position and reads as a word, a number or a
+    string, on one line: punctuation - the token a missing ';' is reported
+    at - keeps the one character, which is what dcc's caret amounts to. }
+  function TokenSpanAt(AModel: TPasSemaModel; AFileId, ALine, ACol: Integer;
+    out AColTo: Integer): Boolean;
+  var
+    LOff, LTokIdx, LEndLine, LEndCol: Integer;
+    LTok: TPasToken;
+  begin
+    Result := False;
+    AColTo := ACol + 1;
+    if (AFileId < 0) or (AFileId > High(AModel.Tree.Source.Files)) or
+       not AModel.Tree.Source.Files[AFileId].OffsetOf(ALine, ACol, LOff) then
+      Exit;
+    LTokIdx := AModel.Tree.Source.Files[AFileId].RawTokenAt(LOff);
+    if LTokIdx < 0 then
+      Exit;
+    LTok := AModel.Tree.Source.Files[AFileId].Tokens[LTokIdx];
+    if (LTok.Start <> LOff) or (LTok.Len < 2) or
+       not CharInSet(AModel.Tree.Source.Files[AFileId].Source[LOff + 1],
+         ['A'..'Z', 'a'..'z', '_', '0'..'9', '$', '%', '''', '#']) then
+      Exit;
+    AModel.Tree.Source.Files[AFileId].OffsetToLineCol(LTok.Start + LTok.Len,
+      LEndLine, LEndCol);
+    if LEndLine <> ALine then
+      Exit;
+    AColTo := LEndCol;
+    Result := AColTo > ACol;
+  end;
+
 begin
   // AN OPEN $I INCLUDE HAS NO MODEL: its diagnostics are in the models of the
   // units including it, under its file id, and asking ModelIdOf alone sent
@@ -4722,7 +4762,12 @@ begin
         begin
           PasTreeToLsp(LNameLine, LNameCol, LLine, LChar);
           PasTreeToLsp(LNameLine, LNameColTo, LEndLine, LEndChar);
-        end;
+        end
+        // No name at all: the literal or the word standing there.
+        else if TokenSpanAt(LModel, LFileId, LModel.Diags[LIdx].Line,
+          LModel.Diags[LIdx].Col, LNameColTo) then
+          PasTreeToLsp(LModel.Diags[LIdx].Line, LNameColTo, LEndLine,
+            LEndChar);
         // The message is dcc's, byte for byte (tooling matches it); PasTree's
         // editor detail (TSemaDiag.Note - why a conversion fails, the
         // candidates of an E2250) is its SECOND LINE. Not relatedInformation:
@@ -6178,6 +6223,69 @@ begin
     ARequiredFileName);
 end;
 
+{ Whether ANewName is ALREADY DECLARED beside the symbol being renamed: in
+  its own scope, and for a unit-level name in the unit's other half too -
+  an interface name and an implementation one collide (E2004). The
+  library's plan does not ask (PlanRename's contract: a collision at every
+  edit site is a re-resolution question), and a rename onto a taken name
+  wrote a unit that no longer compiles, or - two routines - silently made
+  one name of two (Alex, 2026-12-12). This is the part that needs no
+  re-resolution; a name of an OUTER scope the new one would shadow, and an
+  inherited member it would hide, compile and are not judged. A change of
+  letter case alone is no collision. }
+function RenameTargetTaken(AModel: TPasSemaModel; ASym: Integer;
+  const ANewName: string): Boolean;
+var
+  LLower: string;
+
+  function TakenIn(AScope: Integer): Boolean;
+  var
+    LIdx, LOther: Integer;
+  begin
+    Result := False;
+    if (AScope < 0) or (AScope > AModel.Scopes.Count - 1) then
+      Exit;
+    for LIdx := 0 to AModel.Scopes[AScope].Symbols.Count - 1 do
+    begin
+      LOther := AModel.Scopes[AScope].Symbols[LIdx];
+      if (LOther <> ASym) and (LOther >= 0) and
+         (LOther <= High(AModel.Symbols)) and
+         (AModel.Symbols[LOther].NameLower = LLower) then
+        Exit(True);
+    end;
+  end;
+
+var
+  LScope, LOwn: Integer;
+begin
+  Result := False;
+  if (AModel = nil) or (ASym < 0) or (ASym > High(AModel.Symbols)) or
+     SameText(AModel.Symbols[ASym].Name, ANewName) then
+    Exit;
+  LLower := LowerCase(ANewName);
+  LScope := AModel.Symbols[ASym].Scope;
+  if (LScope < 0) or (LScope > AModel.Scopes.Count - 1) then
+    Exit;
+  if TakenIn(LScope) then
+    Exit(True);
+  case AModel.Scopes[LScope].Kind of
+    sckImplementation:
+      if (AModel.Scopes[LScope].Parent >= 0) and
+         (AModel.Scopes[LScope].Parent <= AModel.Scopes.Count - 1) and
+         (AModel.Scopes[AModel.Scopes[LScope].Parent].Kind = sckUnit) then
+        Result := TakenIn(AModel.Scopes[LScope].Parent);
+    sckUnit:
+      begin
+        LOwn := AModel.OwnDeclScope;
+        if (LOwn >= 0) and (LOwn <= AModel.Scopes.Count - 1) and
+           (LOwn <> LScope) and
+           (AModel.Scopes[LOwn].Kind = sckImplementation) and
+           (AModel.Scopes[LOwn].Parent = LScope) then
+          Result := TakenIn(LOwn);
+      end;
+  end;
+end;
+
 { Rename, the one place this server produces EDITS rather than answers.
 
   TWO IDENTITIES, TWO PLANS, one entry point. A SYMBOL rename is DeclHit +
@@ -6336,6 +6444,13 @@ begin
   end;
   if ANewName = '' then
     Exit(True);
+  // A name its own scope already holds: refused before any search.
+  if RenameTargetTaken(LModel, LSym, ANewName) then
+  begin
+    AError := Format('''%s'' is already declared in the scope of ''%s'' - '
+      + 'nothing was renamed.', [ANewName, APlan.OldName]);
+    Exit;
+  end;
   // Through the workspace: an edit inside a library body that the light
   // analysis does not have is still an edit the plan must carry (or the
   // reason it refuses). The ids are stale after it - re-resolved below.
@@ -6532,6 +6647,11 @@ begin
      not AMsg.Params.TryGetValue<string>('newName', LNewName) then
     Exit(BuildError(AMsg.IdJson, LSP_INVALID_PARAMS,
       'rename: textDocument.uri, position and newName required'));
+  // An empty name is PlanRenameAt's identity check, which answers True with
+  // no edit - a rename that 'succeeded' and did nothing.
+  if Trim(LNewName) = '' then
+    Exit(BuildError(AMsg.IdJson, LSP_REQUEST_FAILED,
+      'The new name is empty - nothing was renamed.'));
   if not WaitAnalyzed(LPath, AMsg.IdJson) then
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   LspToPasTree(LLine, LChar, LPasLine, LPasCol);
@@ -6649,6 +6769,11 @@ begin
      not AMsg.Params.TryGetValue<string>('newName', LNewName) then
     Exit(BuildError(AMsg.IdJson, LSP_INVALID_PARAMS,
       'renamePlan: textDocument.uri, position and newName required'));
+  // An empty name is PlanRenameAt's identity check, which answers True with
+  // no edit - a rename that 'succeeded' and did nothing.
+  if Trim(LNewName) = '' then
+    Exit(BuildError(AMsg.IdJson, LSP_REQUEST_FAILED,
+      'The new name is empty - nothing was renamed.'));
   if not WaitAnalyzed(LPath, AMsg.IdJson) then
     Exit(BuildError(AMsg.IdJson, LSP_REQUEST_CANCELLED, 'request cancelled'));
   LspToPasTree(LLine, LChar, LPasLine, LPasCol);

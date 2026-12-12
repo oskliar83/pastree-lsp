@@ -46,7 +46,13 @@
   {"id":"rename.result.refused","method":"textDocument/rename","file":"NavMisc.pas","at":"x_result","has":["ERROR"],"params":{"newName":"Res"}},
   {"id":"rename.reserved.word.refused","method":"textDocument/rename","file":"NavRefs.pas","at":"d_reflocal","has":["ERROR"],"params":{"newName":"begin"}},
   {"id":"rename.invalid.identifier.refused","method":"textDocument/rename","file":"NavRefs.pas","at":"d_reflocal","has":["ERROR"],"params":{"newName":"1abc"}},
-  {"id":"rename.onto.a.name.of.the.same.scope","method":"textDocument/rename","file":"NavRefs.pas","at":"d_reflocal","has":["ERROR"],"params":{"newName":"LCounter"},"xfail":"edits answered: two locals LCounter, E2004"},
+  {"id":"rename.onto.a.name.of.the.same.scope","method":"textDocument/rename","file":"NavRefs.pas","at":"d_reflocal","has":["ERROR"],"params":{"newName":"LCounter"}},
+  {"id":"rename.empty.name.refused","method":"textDocument/rename","file":"NavRefs.pas","at":"d_reflocal","has":["ERROR"],"params":{"newName":""}},
+  {"id":"rename.blank.name.refused","method":"textDocument/rename","file":"NavRefs.pas","at":"d_reflocal","has":["ERROR"],"params":{"newName":"   "}},
+  {"id":"rename.bad.character.refused","method":"textDocument/rename","file":"NavRefs.pas","at":"d_reflocal","has":["ERROR"],"params":{"newName":"my-name"}},
+  {"id":"rename.field.onto.a.sibling.field","method":"textDocument/rename","file":"NavRefs.pas","at":"d_cfcount","has":["ERROR"],"params":{"newName":"FStep"}},
+  {"id":"rename.method.onto.a.sibling.method","method":"textDocument/rename","file":"NavRefs.pas","at":"d_ctick","has":["ERROR"],"params":{"newName":"Calc"}},
+  {"id":"rename.field.onto.a.sibling.property","method":"textDocument/rename","file":"NavRefs.pas","at":"d_cfstep","has":["ERROR"],"params":{"newName":"count"}},
   {"id":"rename.field.captured.by.with","method":"textDocument/rename","file":"NavShadow.pas","at":"d_wother","has":["ERROR"],"params":{"newName":"Third"},"xfail":"edits answered: `Third := 8` inside `with LRec do` now writes the field, the program prints another number"},
   {"id":"rename.onto.a.name.another.unit.wins","method":"textDocument/rename","file":"NavB.pas","at":"d_b_shared","has":["ERROR"],"params":{"newName":"OnlyA"},"xfail":"edits answered: the bare OnlyA in NavShadow now binds to NavB's, the program prints another number"}
  ]

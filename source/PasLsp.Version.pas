@@ -588,13 +588,13 @@ const
   /// harness; and the parser's depth limit - an older library overflows
   /// the stack on an expression of some ten thousand terms and takes the
   /// server down with it.
-  /// 0.256.14 (2026-12-12): the audit's library fixes - `$IF` folded as dcc
+  /// 0.256.15 (2026-12-12): the audit's library fixes - `$IF` folded as dcc
   /// folds it, completion lists, navigation bindings, inferred types, the errors
   /// dcc gives for wrong code - which
   /// an older library answers differently without a compile error, failing
   /// the audit scenarios that hold them; and TPasCallInfo.ActiveTarget, the
   /// overload signature help shows (a compile error).
-  cMinPasTreeVersion = '0.256.14';
+  cMinPasTreeVersion = '0.256.15';
 
 /// <summary>
 /// One line naming the product version, the PasTree it was built against, and
