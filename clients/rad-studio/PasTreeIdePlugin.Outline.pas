@@ -85,6 +85,7 @@ uses
   PasTreeIdePlugin.LspSession,
   PasTreeIdePlugin.OutlineRows,   // TLspOutlineRow
   PasTreeIdePlugin.LspDocuments,
+  PasTreeIdePlugin.DiagnosticLines,   // LiveDiagnostics
   PasTreeIdePlugin.Settings,
   // CoreIdeExport, and the Errors folder a new context drops
   PasTreeIdePlugin.NativeErrorInsight,
@@ -128,6 +129,11 @@ var
   // An outline answer was held back because the form designer was in front
   // (FormDesignerInFront): the code view's next repaint asks again.
   GHeldForDesigner: Boolean = False;
+  // The context the pane was last given - not a reference, the pane owns
+  // it; its destructor clears this. For the Errors folder the IDE adds to it.
+  GContext: Pointer;
+  // The shown file had an error at the last analysis (ErrorsHeadThePane).
+  GErrorsShown: Boolean;
 
 type
   // IOTAStructureNode.Data widened from Integer to IntPtr in Delphi 12; the
@@ -500,6 +506,8 @@ end;
 
 destructor TPasOutlineContext.Destroy;
 begin
+  if GContext = Pointer(Self) then
+    GContext := nil;
   FRoots.Free;
   inherited;
 end;
@@ -827,6 +835,26 @@ begin
   end;
 end;
 
+{ The pane heads AFilePath's outline with the IDE's Errors folder, and the
+  folder holds an error - not only warnings or hints. Then the pane does not
+  follow the caret (0.96.18, Alex): selecting the caret's node scrolls the
+  pane to it, and the list of errors, the thing to read while there is one,
+  went out of sight at every move. The folder is there only while the IDE's
+  Error Insight is fed from PasTree (NativeErrorInsight). }
+function ErrorsHeadThePane(const AFilePath: string): Boolean;
+var
+  LDiags: TArray<TLspDiagnostic>;
+  LDiag: TLspDiagnostic;
+begin
+  Result := False;
+  if not NativeErrorInsightEnabled or
+     not LiveDiagnostics(AFilePath, LDiags) then
+    Exit;
+  for LDiag in LDiags do
+    if LDiag.Severity = 1 then
+      Exit(True);
+end;
+
 { THE NODE THE CARET IS IN: the node that starts nearest above the caret's
   row, or on it. pastree/outline gives where a declaration starts, not
   where it ends, so a caret between two declarations belongs to the one
@@ -865,7 +893,7 @@ var
 begin
   if not GAlive or not GContextInstalled or (ARow < 1) or
      not PasTreeProviderSelected or not SameText(AFilePath, GCurrentFile) or
-     FormDesignerInFront then
+     FormDesignerInFront or ErrorsHeadThePane(AFilePath) then
     Exit;
   // The last node starting at or before the caret, by row then column - so
   // of `FirstLine, FirstCol: Integer` the caret on FirstLine selects that
@@ -935,6 +963,56 @@ begin
   except
     on E: Exception do
       LspLogDetail('outline: selecting the caret''s node failed: '
+        + E.ClassName + ': ' + E.Message);
+  end;
+end;
+
+{ The pane goes to the IDE's Errors folder: the first error has just come
+  (OnDiagnosticsChanged). The folder is a root node the IDE adds to OUR
+  context (AddRootNode) - the one root that is not a node of this unit.
+  Selected, as the caret's node is, since that is what scrolls the pane.
+  Queued by the caller: the listener that pushes the errors to the IDE
+  (NativeErrorInsight) may run after this unit's. }
+procedure SelectErrorsFolder;
+var
+  LContext: TPasOutlineContext;
+  LView: IOTAStructureView;
+  LNode, LFolder: IOTAStructureNode;
+  LIdx: Integer;
+  {$IF Declared(IOTAStructureView370)}
+  LView370: IOTAStructureView370;
+  {$IFEND}
+begin
+  if not GAlive or not GContextInstalled or (GContext = nil) or
+     FormDesignerInFront or not ErrorsHeadThePane(GCurrentFile) then
+    Exit;
+  LContext := TPasOutlineContext(GContext);
+  LFolder := nil;
+  for LIdx := 0 to LContext.FRoots.Count - 1 do
+  begin
+    LNode := LContext.FRoots[LIdx];
+    if (LNode <> nil) and not ((LNode as TObject) is TPasOutlineNode) then
+    begin
+      LFolder := LNode;
+      Break;
+    end;
+  end;
+  if LFolder = nil then
+    Exit;
+  try
+    if not Supports(BorlandIDEServices, IOTAStructureView, LView) then
+      Exit;
+    {$IF Declared(IOTAStructureView370)}
+    if Supports(BorlandIDEServices, IOTAStructureView370, LView370) then
+      LView370.SelectNodeEx(LFolder, True)
+    else
+    {$IFEND}
+      LView.SelectNode(LFolder);
+    LspLogDetail('outline: the first error came - the pane goes to "'
+      + LFolder.Caption + '"');
+  except
+    on E: Exception do
+      LspLogDetail('outline: selecting the Errors folder failed: '
         + E.ClassName + ': ' + E.Message);
   end;
 end;
@@ -1019,6 +1097,10 @@ begin
   GNodeCols := nil;
   BuildTree(LContext, AFilePath, ARows);
   LView.SetStructureContext(LContext);
+  GContext := Pointer(LContext);
+  // A new tree is shown from its top: the next analysis with an error
+  // goes to the folder again.
+  GErrorsShown := False;
   GContextInstalled := True;
   GInstalledSignature := LSignature;
   // The new context took the Errors folder with the old one.
@@ -1139,12 +1221,32 @@ begin
   end;
 end;
 
-{ An analysis landed: the shown file's outline again, if it changed. }
+{ An analysis landed: the shown file's outline again, if it changed. And
+  the caret's node: the last error may have gone with this analysis, and the
+  pane, held still while there was one (ErrorsHeadThePane), follows again
+  without waiting for the caret to move. }
 procedure OnDiagnosticsChanged(const APath: string);
+var
+  LRow, LCol: Integer;
+  LErrors: Boolean;
 begin
   if GAlive and PasTreeProviderSelected and (GCurrentFile <> '')
     and SameText(APath, GCurrentFile) then
+  begin
     RequestOutline(GCurrentFile);
+    CaretIn(GCurrentFile, LRow, LCol);
+    OutlineCaretMoved(GCurrentFile, LRow, LCol);
+    // The first error: the pane goes to the list. Only then - while there
+    // are errors the pane is the user's to scroll.
+    LErrors := ErrorsHeadThePane(GCurrentFile);
+    if LErrors and not GErrorsShown then
+      TThread.ForceQueue(nil,
+        procedure
+        begin
+          SelectErrorsFolder;
+        end);
+    GErrorsShown := LErrors;
+  end;
 end;
 
 procedure InitializeOutline;

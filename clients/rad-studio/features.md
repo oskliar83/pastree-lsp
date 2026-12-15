@@ -607,3 +607,7 @@ declaration it is in is selected, and the pane scrolls to it on RAD Studio 13.
 A caret between two declarations belongs to the one above, since the outline
 knows where a declaration starts, not where it ends. Inside a type the pane
 shows collapsed, the type itself is selected rather than a hidden member.
+While the unit has an error (not only warnings or hints) and the pane is
+headed by the IDE's Errors folder, the pane does not follow the caret, so the
+list of errors stays in sight: it goes to the folder when the first error
+comes, and back to the caret's node when the last one is gone.
