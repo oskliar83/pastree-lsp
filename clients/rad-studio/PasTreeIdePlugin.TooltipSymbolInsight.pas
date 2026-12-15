@@ -236,6 +236,8 @@ type
     procedure OnCheckTimer(Sender: TObject);
     procedure OnAppMessage(var Msg: TMsg; var Handled: Boolean);
     procedure OnAppDeactivate(Sender: TObject);
+    procedure OnAppShowHint(var HintStr: string; var CanShow: Boolean;
+      var HintInfo: Vcl.Controls.THintInfo);
     procedure OnLinkClick(Sender: TObject);
     procedure StartHover;
     procedure CancelHover;
@@ -996,6 +998,7 @@ begin
   FAppEvents := TApplicationEvents.Create(Self);
   FAppEvents.OnMessage := OnAppMessage;
   FAppEvents.OnDeactivate := OnAppDeactivate;
+  FAppEvents.OnShowHint := OnAppShowHint;
   if Supports(BorlandIDEServices, INTACodeEditorServices, FServices) then
   begin
     FNotifier := TSymbolInsightNotifier.Create;
@@ -1252,8 +1255,7 @@ var
   LState: INTACodeEditorState;
   LLineState: INTACodeEditorLineState;
   LView: IOTAEditView;
-  LColumn, LVisibleLine, LFrom, LTo, LGen, LIdx: Integer;
-  LNative: Boolean;
+  LColumn, LVisibleLine, LFrom, LTo, LGen: Integer;
   LText: string;
   LCellFrom, LCellTo: TRect;
   LProblems: TArray<TLspDiagnostic>;
@@ -1326,33 +1328,9 @@ begin
     if LTo <= LFrom then
       LTo := LFrom + 1;
   end;
-  // The IDE's own error hint is up over the same problem whenever its Error
-  // Insight is fed from PasTree (NativeErrorInsight: the marks we push get
-  // the IDE's hint, under any Error Insight level and with
-  // DeclarationInformation off - seen on 12 and 13, Alex 2026-11-10). Ours
-  // would be a second window over it, so it gives way entirely - the card
-  // included, which would overlap it just the same.
-  // Not at or right of a non-ASCII character: the IDE looks its mark up by
-  // the pointer's cell column and finds none there, so no hint came up at
-  // all over an error right of an ideograph (Alex, 2026-12-15).
-  LNative := (Length(FErrors) > 0) and NativeErrorInsightEnabled and
-    PasTreeProviderSelected;
-  if LNative then
-    for LIdx := 1 to Length(LText) do
-    begin
-      if LIdx >= LTo then
-        Break;
-      if Ord(LText[LIdx]) > $7F then
-      begin
-        LNative := False;
-        Break;
-      end;
-    end;
-  if LNative then
-  begin
-    FErrors := nil;
-    Exit;
-  end;
+  // The IDE's own error hint over the same problem - its Error Insight is
+  // fed from PasTree (NativeErrorInsight) - is refused in OnAppShowHint, so
+  // ours is the only one. Until 0.96.17 ours gave way to it instead.
 
   FRow := LLineState.LogicalLineNum;
   FColFrom := LFrom;
@@ -1560,6 +1538,35 @@ procedure TSymbolInsightController.OnAppDeactivate(Sender: TObject);
 begin
   if GAlive then
     CancelHover;
+end;
+
+{ THE IDE'S ERROR HINT IS REFUSED, OURS IS THE ONE SHOWN (0.96.17). While
+  the IDE's Error Insight is fed from PasTree (NativeErrorInsight) the marks
+  are the IDE's and it shows its own hint over them; from 2026-11-10 ours
+  gave way to it, there being no way known to stop it. There is one: the
+  IDE shows it through Application's hint (CM_HINTSHOW on the editor
+  control, HintWindowClass TErrorInsiteHintWindow), which asks OnShowHint
+  last.
+  What forced it, read off coreide370: TErrorMark.HasHintInfo offers the
+  hint in two zones - the mark's CharIndex columns taken for cells
+  (ConvertPos), which right of a two-cell character is left of the name,
+  over a neighbour; and the rect the squiggle was last drawn in, a strip
+  under the name. So right of an ideograph the IDE showed its hint or none
+  by the pointer's height, and over the next name the hint of this one
+  (Alex, 2026-12-15: two error hints, or the error with the hint of the
+  variable beside it). Neither zone can be predicted from here.
+  Only where ours does show the problem (ProblemsOnRow, StartHover). }
+procedure TSymbolInsightController.OnAppShowHint(var HintStr: string;
+  var CanShow: Boolean; var HintInfo: Vcl.Controls.THintInfo);
+begin
+  if not CanShow or not GAlive then
+    Exit;
+  if not Assigned(HintInfo.HintWindowClass) or
+     not HintInfo.HintWindowClass.ClassNameIs('TErrorInsiteHintWindow') then
+    Exit;
+  if NativeErrorInsightEnabled and PasTreeProviderSelected and
+     PasTreeErrorSquigglesEnabled and not DebuggerStopped then
+    CanShow := False;
 end;
 
 procedure TSymbolInsightController.OnLinkClick(Sender: TObject);

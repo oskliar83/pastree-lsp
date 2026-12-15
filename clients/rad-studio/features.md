@@ -569,7 +569,9 @@ underline's colour, then the message. An error replaces the declaration
 card - a redeclared name would show the declaration it collides with - while
 a warning or hint sits above it; an undeclared name, or a problem that is not
 on a name, shows the problem alone. With the IDE's Error Insight on,
-the IDE shows its own error hint and ours leaves the problems out. While the
+the IDE shows its own error hint and ours leaves the problems out. Where the
+IDE's marks are fed from PasTree (Native Error Insight) the hint is ours all
+the same, and the IDE's one over those marks is refused. While the
 analysis is still running the hint says so ("PasTree: analyzing...") and fills
 in when the answer comes. The IDE's own tooltip is switched off while this is
 on - it is the Tools > Options "Tooltip symbol insight" box, which is unticked

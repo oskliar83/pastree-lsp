@@ -1820,6 +1820,20 @@ repainted whole, character by character on the grid
 again by the Ctrl+hover link, which is handed the colouring's colours
 (`RememberWideRun`).
 
+**The IDE's error hint over a mark is refused; the hint is ours (0.96.17).**
+`TErrorMark.HasHintInfo` (coreide370) offers the hint in two zones: the
+mark's `CharIndex` columns taken for cells (`ConvertPos`), and the rect the
+squiggle was last drawn in - a strip under the name. The mark is drawn by
+characters, so right of a two-cell character the first zone is left of the
+name, over a neighbour: the IDE showed its hint or none by the pointer's
+height, and over the next name the hint of this one. Neither zone can be
+predicted from the plugin. The IDE shows the hint through `Application`
+(`CM_HINTSHOW` on the editor control, `HintWindowClass`
+`TErrorInsiteHintWindow`), which asks `OnShowHint` last;
+`TSymbolInsightController.OnAppShowHint` answers `CanShow = False` for that
+window class while the marks are ours, on every line - until 0.96.17 our
+hint gave way to the IDE's instead, and stood beside it on such a line.
+
 Not verified: the column the IDE expects back from `AsyncGotoDefinitionEx`
 (a click the IDE itself handles on a line with no non-ASCII character, whose
 target stands right of one), and `IOTACodeInsightParameterList.GetCallStartPos`.
