@@ -874,7 +874,11 @@ file text, after the disk watch has reported the write - made the document
 match its file again, the signature equal the built one, and the rebuild was
 dropped as "the analyzed inputs did not change": the unit's diagnostics stayed
 as before the reload until the next keystroke in it. With it the reload is a
-path disappearing - one module run.
+path disappearing - one module run. The order does not matter (0.96.14): an
+editor that writes the file itself - the plugin's Rename edits the buffer and
+saves - sends the new text first and the write is reported after it, so the
+document differs from the old file when the report lands; the old file text is
+noted all the same, unless the lists name the path already.
 
 **A new unit is an incremental run of its program** (0.55.0, PasTree 0.53.0).
 File > New > Unit writes `UnitN in 'UnitN.pas'` into the program and opens the

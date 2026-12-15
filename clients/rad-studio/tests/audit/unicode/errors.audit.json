@@ -1,0 +1,11 @@
+{
+  "project": "UniErrApp.dpr",
+  "init": {"hints":false},
+  "open": ["UniErr.pas"],
+  "cases": [
+    {"id":"undeclared.cjk.right-of-surrogate-pair","diagnostics":"UniErr.pas","has":["${line:e_undecl}:${col:e_undecl}-${line:e_undecl}:33 S1 E2003"]},
+    {"id":"literal.cyr.whole-string","diagnostics":"UniErr.pas","has":["${line:e_str}:${col:e_str}-${line:e_str}:25 S1 E2010"]},
+    {"id":"operator.right-of-cjk","diagnostics":"UniErr.pas","has":["${line:e_op}:${col:e_op}-${line:e_op}:20 S1 E2010"]},
+    {"id":"three-errors","diagnostics":"UniErr.pas","count":3}
+  ]
+}

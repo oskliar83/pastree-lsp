@@ -381,7 +381,8 @@ procedure TPasErrorPaintNotifier.HandlePaintText(const ARect: TRect;
 var
   LDiags: TArray<TLspDiagnostic>;
   LLine: INTACodeEditorLineState;
-  LIdx, LRow, LFrom, LTo, LColTo, LXFrom, LXTo, LXAnchor, LMaxSev: Integer;
+  LIdx, LRow, LFrom, LTo, LColTo, LXFrom, LXTo, LXAnchor, LXRight, LMaxSev,
+    LCol: Integer;
 begin
   // AFTER the IDE painted the run - underlining is an overlay, never a
   // replacement (AllowDefaultPainting stays untouched).
@@ -401,7 +402,10 @@ begin
     Exit;
   // Not AContext.LogicalLineNum: below a folded block it names another
   // line (PasTreeIdePlugin.PaintLines).
-  LRow := PaintedRow(AContext, AColNum, AText, LLine);
+  LRow := PaintedRow(AContext, AColNum, AText, LLine, LCol);
+  // The run's column in characters - the IDE may count it in bytes.
+  if LCol = 0 then
+    LCol := AColNum;
   if LRow < 1 then
     Exit;
   // The level the user had chosen for Error Insight, now ours to honour.
@@ -415,25 +419,25 @@ begin
     LColTo := LDiags[LIdx].ColTo;
     if LColTo <= LDiags[LIdx].ColFrom then
       LColTo := LDiags[LIdx].ColFrom + 1;
-    // Intersect the diagnostic's columns with this run's [AColNum, +Len).
-    LFrom := Max(LDiags[LIdx].ColFrom, AColNum);
-    LTo := Min(LColTo, AColNum + Length(AText));
+    // Intersect the diagnostic's columns with this run's [LCol, +Len).
+    LFrom := Max(LDiags[LIdx].ColFrom, LCol);
+    LTo := Min(LColTo, LCol + Length(AText));
     if LTo <= LFrom then
       Continue;
     // Columns -> pixels PROPORTIONALLY within the run's own rect. The rect
     // is device pixels while CellSize answers unscaled units, so cell
     // arithmetic drew the wave at ~2/3 width on a scaled monitor (first
     // live run); the run's width over its own character count cannot drift.
-    LXFrom := ARect.Left
-      + MulDiv(LFrom - AColNum, ARect.Width, Length(AText));
-    LXTo := ARect.Left
-      + MulDiv(LTo - AColNum, ARect.Width, Length(AText));
+    LXFrom := RunPixelX(AContext, ARect, AText, LFrom - LCol);
+    LXTo := RunPixelX(AContext, ARect, AText, LTo - LCol);
     // Where the DIAGNOSTIC starts, possibly left of this run: the wave's
     // phase, so it continues unbroken across the runs it spans.
-    LXAnchor := ARect.Left + MulDiv(LDiags[LIdx].ColFrom - AColNum,
-      ARect.Width, Length(AText));
+    LXAnchor := RunPixelX(AContext, ARect, AText, LDiags[LIdx].ColFrom - LCol);
+    // The run's DRAWN right edge: past ARect.Right when it holds a wide
+    // character (PasTreeIdePlugin.PaintLines.RunPixelX).
+    LXRight := RunPixelX(AContext, ARect, AText, Length(AText));
     DrawErrorMark(AContext.Canvas, Max(LXFrom, ARect.Left),
-      Min(LXTo, ARect.Right), LXAnchor, ARect.Top, ARect.Bottom,
+      Min(LXTo, LXRight), LXAnchor, ARect.Top, ARect.Bottom,
       ARect.Height, SeverityColor(LDiags[LIdx].Severity), IdeErrorMarkStyle);
   end;
 end;

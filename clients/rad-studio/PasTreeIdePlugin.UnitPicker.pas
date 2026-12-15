@@ -100,8 +100,7 @@ var
 begin
   if not Assigned(AView) or not Assigned(AView.Buffer) then
     Exit;
-  LCharPos.Line := AEdit.Row;
-  LCharPos.CharIndex := AEdit.Col - 1;
+  LCharPos := EditCharPos(AView, AEdit.Row, AEdit.Col);
   LPos := AView.CharPosToPos(LCharPos);
   if LPos < 0 then
     Exit;

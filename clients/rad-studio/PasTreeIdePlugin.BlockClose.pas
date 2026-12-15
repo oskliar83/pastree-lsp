@@ -141,11 +141,9 @@ begin
   SetLength(LEnds, Length(AEdits));
   for LIdx := 0 to High(AEdits) do
   begin
-    LCharPos.Line := AEdits[LIdx].Row;
-    LCharPos.CharIndex := AEdits[LIdx].Col - 1;
+    LCharPos := EditCharPos(AView, AEdits[LIdx].Row, AEdits[LIdx].Col);
     LStarts[LIdx] := AView.CharPosToPos(LCharPos);
-    LCharPos.Line := AEdits[LIdx].EndRow;
-    LCharPos.CharIndex := AEdits[LIdx].EndCol - 1;
+    LCharPos := EditCharPos(AView, AEdits[LIdx].EndRow, AEdits[LIdx].EndCol);
     LEnds[LIdx] := AView.CharPosToPos(LCharPos);
   end;
   LWriter := AView.Buffer.CreateUndoableWriter;
@@ -207,7 +205,7 @@ begin
   if not IsPascalSourceFile(LFileName) then
     Exit;
   LRow := LView.Buffer.EditPosition.Row;
-  LCol := LView.Buffer.EditPosition.Column;
+  LCol := CaretCharColumn(LView);
   // The snapshot this answer will be measured against - see the gate below.
   LAtRequest := TakeBufferSnapshot(LView);
   LspOnTypeFormatting(LFileName, LRow, LCol,

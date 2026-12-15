@@ -26,6 +26,7 @@ program PluginLogicAudit;
 
 uses
   System.SysUtils,
+  System.Types,
   System.IOUtils,
   System.Generics.Collections,
   PasTreeIdePlugin.TokenShift,
@@ -491,6 +492,77 @@ begin
     'IdentRunAt: the column just past the name is not on it');
   Check(IdentRunAt(#9'Foo', 2, LFrom, LTo) and (LFrom = 2) and (LTo = 5),
     'IdentRunAt: a tab before the name is one character');
+
+  // The IDE's own Ctrl+click does not tokenize a non-ASCII name (no
+  // underline, a garbage column), so the plugin claims the click itself.
+  Check(NonAsciiNameAt('  X := ' + cZhe + cZhe + cZhe + '();', 9, LFrom, LTo)
+    and (LFrom = 8) and (LTo = 11), 'NonAsciiNameAt: a Cyrillic name');
+  Check(UnaskedLinkAt('  X := ' + cZhe + cZhe + cZhe + '();', 8, LFrom, LTo)
+    and (LFrom = 8) and (LTo = 11), 'UnaskedLinkAt claims a Cyrillic name');
+  Check(not NonAsciiNameAt('  X := Foo();', 9, LFrom, LTo),
+    'NonAsciiNameAt: an ASCII name is left to the IDE');
+  Check(NonAsciiNameAt('  X := ' + cZhe + '(Foo) and Bar;', 11, LFrom, LTo)
+    and (LFrom = 10) and (LTo = 13),
+    'NonAsciiNameAt: an ASCII name right of a Cyrillic letter is claimed');
+  Check(not NonAsciiNameAt('  X := ' + cZhe + '(Foo) and Bar;', 16, LFrom, LTo),
+    'NonAsciiNameAt: a reserved word right of a Cyrillic letter is no link');
+  Check(not NonAsciiNameAt('  X := Foo(' + cZhe + ');', 4, LFrom, LTo),
+    'NonAsciiNameAt: a name left of the first Cyrillic letter is the IDE''s');
+
+  // Every size a character comes in: ASCII (1 UTF-8 byte, 1 cell), Cyrillic
+  // (2 bytes, 1 cell), a CJK ideograph (3 bytes, 2 cells), a character
+  // outside the BMP (4 bytes, a surrogate pair, 2 cells). dcc takes the
+  // first three in a name; the fourth only in a string or a comment, where
+  // it still moves every column right of it.
+  Check(NonAsciiNameAt('  ' + #$503C + '1 := 1;', 3, LFrom, LTo)
+    and (LFrom = 3) and (LTo = 5), 'NonAsciiNameAt: a CJK name');
+  Check(NonAsciiNameAt('  S := ''' + #$D83D#$DE00 + '''; X := 1;', 14,
+    LFrom, LTo) and (LFrom = 14) and (LTo = 15),
+    'NonAsciiNameAt: a name right of a surrogate pair in a string');
+  Check(not NonAsciiNameAt('  // ' + #$503C + #$52A0, 6, LFrom, LTo),
+    'NonAsciiNameAt: CJK in a comment is no link');
+
+  Check(CharCells('a') = 1, 'CharCells: ASCII is one cell');
+  Check(CharCells(cZhe) = 1, 'CharCells: Cyrillic is one cell');
+  Check(CharCells(#$503C) = 2, 'CharCells: a CJK ideograph is two cells');
+  Check(CharCells(#$AC00) = 2, 'CharCells: a Hangul syllable is two cells');
+  Check(CharCells(#$FF21) = 2, 'CharCells: a full-width letter is two cells');
+  Check((CharCells(#$D83D) = 2) and (CharCells(#$DE00) = 0),
+    'CharCells: a surrogate pair is two cells, on its high half');
+
+  // 'a' + Cyrillic + CJK + '1' = 1 + 1 + 2 + 1 = 5 cells over 50 px.
+  Check(RunX(Rect(100, 0, 150, 10), 'a' + cZhe + #$503C + '1', 0) = 100,
+    'RunX: offset 0 is the left edge');
+  Check(RunX(Rect(100, 0, 150, 10), 'a' + cZhe + #$503C + '1', 2) = 120,
+    'RunX: past ASCII and Cyrillic, one cell each');
+  Check(RunX(Rect(100, 0, 150, 10), 'a' + cZhe + #$503C + '1', 3) = 140,
+    'RunX: past the CJK ideograph, two cells');
+  Check(RunX(Rect(100, 0, 150, 10), 'a' + cZhe + #$503C + '1', 4) = 150,
+    'RunX: the run''s end is the right edge');
+  Check(RunX(Rect(100, 0, 150, 10), 'a' + cZhe + #$503C + '1', -1) = 90,
+    'RunX: left of the run, one cell per character');
+  // 'x' + pair + 'y' = 1 + 2 + 1 = 4 cells over 40 px.
+  Check(RunX(Rect(0, 0, 40, 10), 'x' + #$D83D#$DE00 + 'y', 3) = 30,
+    'RunX: past a surrogate pair, two cells for two characters');
+  Check(RunX(Rect(0, 0, 40, 10), 'abcd', 2) = 20,
+    'RunX: an ASCII run maps as it always did');
+  // '  ' + CJK + '1, ' + CJK + '2: Integer;' - cells 1-2 blank, 3-4 the
+  // first ideograph, 13-19 Integer (the pointer log of 2026-12-14).
+  LLine := '  ' + #$503C + '1, ' + #$503C + '2: Integer;';
+  Check(CellColumnToChar(LLine, 2) = 2, 'CellColumnToChar: left of a wide character, cells are characters');
+  Check((CellColumnToChar(LLine, 3) = 3) and (CellColumnToChar(LLine, 4) = 3),
+    'CellColumnToChar: both cells of an ideograph are its character');
+  Check(CellColumnToChar(LLine, 5) = 4, 'CellColumnToChar: right of one ideograph, one column less');
+  Check((CellColumnToChar(LLine, 13) = 11) and (CellColumnToChar(LLine, 19) = 17),
+    'CellColumnToChar: Integer right of two ideographs');
+  Check(CellColumnToChar(LLine, 22) = 20, 'CellColumnToChar: past the text, a cell per column');
+  Check(CellColumnToChar('x' + #$D83D#$DE00 + 'y', 4) = 4,
+    'CellColumnToChar: a surrogate pair is two cells, two characters');
+  Check(CellColumnToChar('  ' + cZhe + '1', 4) = 4, 'CellColumnToChar: Cyrillic is one cell');
+  Check(not NonAsciiNameAt('  S := ''' + cZhe + cZhe + ''';', 10, LFrom, LTo),
+    'NonAsciiNameAt: a Cyrillic word in a string is no link');
+  Check(not NonAsciiNameAt('  X; // ' + cZhe + cZhe, 10, LFrom, LTo),
+    'NonAsciiNameAt: a Cyrillic word in a comment is no link');
 
   Check(DottedHeadBefore('uses System.Win.Reg', 20) = 'System.Win.',
     'DottedHeadBefore: two segments');

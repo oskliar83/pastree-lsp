@@ -166,8 +166,7 @@ begin
   SetLength(LOffsets, Length(AAnswer.Edits));
   for LIdx := 0 to High(AAnswer.Edits) do
   begin
-    LCharPos.Line := AAnswer.Edits[LIdx].Row;
-    LCharPos.CharIndex := AAnswer.Edits[LIdx].Col - 1;
+    LCharPos := EditCharPos(AView, AAnswer.Edits[LIdx].Row, AAnswer.Edits[LIdx].Col);
     LOffsets[LIdx] := AView.CharPosToPos(LCharPos);
   end;
   LWriter := AView.Buffer.CreateUndoableWriter;
@@ -230,7 +229,7 @@ begin
   if Assigned(LPos) then
   begin
     LRow := LPos.Row;
-    LCol := LPos.Column;
+    LCol := CaretCharColumn(AView);
   end;
   LspClassComplete(AFileName, LRow, LCol,
     procedure(ASuccess: Boolean; const AAnswer: TLspClassComplete;

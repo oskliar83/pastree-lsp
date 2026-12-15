@@ -180,9 +180,11 @@ uses
   System.SysUtils, System.Types, System.Classes, System.UITypes,
   System.Generics.Collections, Vcl.Controls, ToolsAPI.Editor,
   PasTreeIdePlugin.EditorWindowHook,
-  PasTreeIdePlugin.LspSession, PasTreeIdePlugin.CodeInsight,
+  PasTreeIdePlugin.LspSession, PasTreeIdePlugin.LspDocuments, PasTreeIdePlugin.CodeInsight,
   PasTreeIdePlugin.Settings, PasTreeIdePlugin.DirectiveText,
-  PasTreeIdePlugin.DcuNames, PasTreeIdePlugin.DcuSource;
+  PasTreeIdePlugin.DcuNames, PasTreeIdePlugin.DcuSource,
+  PasTreeIdePlugin.PaintLines,   // PointToTextPos
+  PasLsp.SourceText;             // TextRow, CharColumnToUtf8InLine
 
 /// <summary>
 /// Goes to the IDE's own default Messages tab (nil group = the "Build" tab)
@@ -291,6 +293,7 @@ procedure MoveCaretCentred(const AView: IOTAEditView; ARow, ACol: Integer);
 var
   LPos: IOTAEditPosition;
   LCursor: TOTAEditPos;
+  LLine: string;
 begin
   if not Assigned(AView) then
     Exit;
@@ -306,6 +309,18 @@ begin
   // whether it records the entry is only visible in the IDE.
   LCursor.Col := ACol;
   LCursor.Line := ARow;
+  // CursorPos IS A SCREEN COLUMN, in cells: an ideograph is two, so the
+  // character column put the caret left of the name by one cell for every
+  // ideograph before it - a jump to the second parameter of
+  // `function XX(X, Y: Integer)`, all Chinese, landed inside the routine's
+  // name (Alex, 2026-12-15; Cyrillic letters are one cell and hid it). Not
+  // IOTAEditView.ConvertPos from a TOTACharPos: it only expands tabs and
+  // answered the index plus one whatever the index counted - handed the
+  // line's UTF-8 byte index it put the caret right of the name instead (the
+  // same day's log: byte index 21 -> column 22 where the cells are 19).
+  LLine := TextRow(LspSourceTextOf(AView.Buffer.FileName), ARow);
+  if (ACol > 1) and (ACol <= Length(LLine) + 1) then
+    LCursor.Col := CellsOf(LLine, ACol - 1) + 1;
   AView.CursorPos := LCursor;
   AView.MoveViewToCursor;
 end;
@@ -535,7 +550,7 @@ begin
   if not Assigned(AView) then
     Exit;
   ResolveAndNavigate(AView.Buffer.FileName, AView.Buffer.EditPosition.Row,
-    AView.Buffer.EditPosition.Column);
+    CaretCharColumn(AView));
 end;
 
 procedure ExecuteTypeDefinition(const AView: IOTAEditView);
@@ -547,7 +562,7 @@ begin
     Exit;
   LFileName := AView.Buffer.FileName;
   LRow := AView.Buffer.EditPosition.Row;
-  LCol := AView.Buffer.EditPosition.Column;
+  LCol := CaretCharColumn(AView);
   try
     LspTypeDefinition(LFileName, LRow, LCol,
       // Same closure-per-call discipline as ResolveAndNavigate: the history's
@@ -637,7 +652,7 @@ begin
   if not Assigned(AView) then
     Exit;
   ToggleAndNavigate(AView.Buffer.FileName, AView.Buffer.EditPosition.Row,
-    AView.Buffer.EditPosition.Column, AToImpl, False);
+    CaretCharColumn(AView), AToImpl, False);
 end;
 
 procedure NavigateHistoryAware(const AFileName: string; ARow, ACol: Integer);
@@ -650,7 +665,7 @@ begin
     LView := LEditorServices.TopView;
   if Assigned(LView) then
     PushHistoryAndNavigate(LView.Buffer.FileName,
-      LView.Buffer.EditPosition.Row, LView.Buffer.EditPosition.Column,
+      LView.Buffer.EditPosition.Row, CaretCharColumn(LView),
       AFileName, ARow, ACol)
   else
     NavigateToPosition(AFileName, ARow, ACol);
@@ -734,7 +749,7 @@ begin
   LState := FEditorServices.EditorState[Editor];
   if not Assigned(LState) then
     Exit;
-  if not LState.PointToCharacterPos(Point(X, Y), LColumn, LVisibleLine) then
+  if not PointToTextPos(LState, Point(X, Y), LColumn, LVisibleLine) then
     Exit;
 
   // LVisibleLine is a screen-visible line index, which can differ from the
@@ -775,7 +790,7 @@ begin
   LState := FEditorServices.EditorState[Editor];
   if not Assigned(LState) then
     Exit;
-  if not LState.PointToCharacterPos(Point(X, Y), LColumn, LVisibleLine) then
+  if not PointToTextPos(LState, Point(X, Y), LColumn, LVisibleLine) then
     Exit;
   LLineState := LState.LineState[LVisibleLine];
   if not Assigned(LLineState) then

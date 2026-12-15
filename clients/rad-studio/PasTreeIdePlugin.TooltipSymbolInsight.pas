@@ -106,7 +106,7 @@ uses
   PasTreeIdePlugin.ResultRows, PasTreeIdePlugin.DirectiveText,
   PasTreeIdePlugin.GotoDeclaration, PasTreeIdePlugin.Settings,
   PasTreeIdePlugin.ErrorPaint, PasTreeIdePlugin.CodeInsight,
-  PasTreeIdePlugin.OptionSets;
+  PasTreeIdePlugin.OptionSets, PasTreeIdePlugin.PaintLines;
 
 const
   // The native hint's measured timing (2026-10-07): its first window comes
@@ -1252,7 +1252,8 @@ var
   LState: INTACodeEditorState;
   LLineState: INTACodeEditorLineState;
   LView: IOTAEditView;
-  LColumn, LVisibleLine, LFrom, LTo, LGen: Integer;
+  LColumn, LVisibleLine, LFrom, LTo, LGen, LIdx: Integer;
+  LNative: Boolean;
   LText: string;
   LCellFrom, LCellTo: TRect;
   LProblems: TArray<TLspDiagnostic>;
@@ -1281,7 +1282,7 @@ begin
   LState := FServices.EditorState[FEditor];
   if not Assigned(LState) then
     Exit;
-  if not LState.PointToCharacterPos(FMouse, LColumn, LVisibleLine) then
+  if not PointToTextPos(LState, FMouse, LColumn, LVisibleLine) then
     Exit;
   LLineState := LState.LineState[LVisibleLine];
   if not Assigned(LLineState) then
@@ -1331,8 +1332,23 @@ begin
   // DeclarationInformation off - seen on 12 and 13, Alex 2026-11-10). Ours
   // would be a second window over it, so it gives way entirely - the card
   // included, which would overlap it just the same.
-  if (Length(FErrors) > 0) and NativeErrorInsightEnabled and
-     PasTreeProviderSelected then
+  // Not at or right of a non-ASCII character: the IDE looks its mark up by
+  // the pointer's cell column and finds none there, so no hint came up at
+  // all over an error right of an ideograph (Alex, 2026-12-15).
+  LNative := (Length(FErrors) > 0) and NativeErrorInsightEnabled and
+    PasTreeProviderSelected;
+  if LNative then
+    for LIdx := 1 to Length(LText) do
+    begin
+      if LIdx >= LTo then
+        Break;
+      if Ord(LText[LIdx]) > $7F then
+      begin
+        LNative := False;
+        Break;
+      end;
+    end;
+  if LNative then
   begin
     FErrors := nil;
     Exit;
@@ -1342,8 +1358,10 @@ begin
   FColFrom := LFrom;
   FColTo := LTo;
   FVisibleLine := LVisibleLine;
-  LCellFrom := LState.GetCharacterPosPx(LFrom, LVisibleLine);
-  LCellTo := LState.GetCharacterPosPx(LTo - 1, LVisibleLine);
+  // The IDE places a column in CELLS (a CJK ideograph is two).
+  LCellFrom := LState.GetCharacterPosPx(CellsOf(LText, LFrom - 1) + 1,
+    LVisibleLine);
+  LCellTo := LState.GetCharacterPosPx(CellsOf(LText, LTo - 1), LVisibleLine);
   FAnchor := TRect.Create(FEditor.ClientToScreen(LCellFrom.TopLeft),
     FEditor.ClientToScreen(LCellTo.BottomRight));
 
@@ -1450,7 +1468,7 @@ begin
     Exit;
   LState := FServices.EditorState[FEditor];
   if not Assigned(LState) or
-     not LState.PointToCharacterPos(FEditor.ScreenToClient(AScreen),
+     not PointToTextPos(LState, FEditor.ScreenToClient(AScreen),
        LColumn, LVisibleLine) then
     Exit;
   LLineState := LState.LineState[LVisibleLine];

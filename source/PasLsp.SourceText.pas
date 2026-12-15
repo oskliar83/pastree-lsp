@@ -123,6 +123,50 @@ function TryReadSourceForEdit(const APath: string; out AText: string;
 function TryWriteSource(const APath, AText: string;
   AEncoding: TPasSourceEncoding): Boolean;
 
+{ THE RAD STUDIO EDITOR COUNTS COLUMNS IN UTF-8 BYTES; LSP counts UTF-16 code
+  units. IOTAEditPosition.Column after two spaces and one Cyrillic letter is
+  5, not 4 - the editor buffer is UTF-8 and its columns address it (seen in
+  a log of 2026-12-12: `function XXX: |`, its name three Cyrillic letters,
+  was asked at column 18 where the line holds 14 characters, so the server
+  read a caret past the end of the line and answered a completion for an
+  expression instead of a type). On an ASCII line the two agree, which is
+  why the identity held unnoticed until then. The RAD Studio client reads
+  the caret's character column from the IDE itself (CaretCharColumn in
+  PasTreeIdePlugin.LspDocuments); these serve where only a byte column and
+  the text are at hand - today the column probe.
+
+  ARow and the columns are 1-based; AText is the text the server was given
+  (any line breaks: CRLF, LF, CR). A column past the end of the line keeps
+  its distance from the end 1:1, and a row AText does not have converts
+  nothing.
+  A character outside the BMP is two UTF-16 units and four bytes. }
+function Utf8ColumnToChar(const AText: string; ARow, AByteCol: Integer): Integer;
+
+{ The inverse: a 1-based UTF-16 column of ARow back to the editor's byte
+  column. }
+function CharColumnToUtf8(const AText: string; ARow, ACharCol: Integer): Integer;
+
+{ The same two over one line already taken out of the text (TextRow).
+  Finding the row walks the text from its start, so a caller converting many
+  columns takes the line once and converts with these - 27,000 completion
+  items each finding the row in an 86 KB unit took seconds (2026-12-12). }
+function Utf8ColumnToCharInLine(const ALine: string; AByteCol: Integer): Integer;
+function CharColumnToUtf8InLine(const ALine: string; ACharCol: Integer): Integer;
+
+{ Row ARow (1-based) of AText without its line break; '' when AText has
+  fewer rows. }
+function TextRow(const AText: string; ARow: Integer): string;
+
+{ AText, when it is UTF-8 read one byte per character, decoded; else AText
+  unchanged. The RAD Studio editor holds UTF-8, and a text the IDE takes out
+  of it byte by byte - the Code Insight filter it hands SetFilter - arrives
+  so: each byte a character of its own, either the byte's codepoint or its
+  character in the ANSI code page (cp1251 turns the two bytes of a Cyrillic
+  letter into two letters). Only a text whose bytes, read back either way,
+  form valid UTF-8 with at least one multi-byte sequence is decoded; a real
+  non-ASCII name is never valid UTF-8 read that way, so it is left as is. }
+function RepairUtf8Misread(const AText: string): string;
+
 implementation
 
 { THE BYTE CONTAINER, and it is hand-rolled on purpose: not one line of it
@@ -301,6 +345,179 @@ begin
   except
     Result := False;
   end;
+end;
+
+{ Where row ARow (1-based) starts in AText and how long it is, without its
+  line break. False when AText has fewer rows. }
+function FindRow(const AText: string; ARow: Integer;
+  out AStart, ALen: Integer): Boolean;
+var
+  LIdx, LRow: Integer;
+begin
+  AStart := 0;
+  ALen := 0;
+  if ARow < 1 then
+    Exit(False);
+  LIdx := 1;
+  LRow := 1;
+  while LRow < ARow do
+  begin
+    while (LIdx <= Length(AText)) and not CharInSet(AText[LIdx], [#13, #10]) do
+      Inc(LIdx);
+    if LIdx > Length(AText) then
+      Exit(False);
+    if (AText[LIdx] = #13) and (LIdx < Length(AText)) and
+       (AText[LIdx + 1] = #10) then
+      Inc(LIdx);
+    Inc(LIdx);
+    Inc(LRow);
+  end;
+  AStart := LIdx;
+  while (LIdx <= Length(AText)) and not CharInSet(AText[LIdx], [#13, #10]) do
+    Inc(LIdx);
+  ALen := LIdx - AStart;
+  Result := True;
+end;
+
+{ The UTF-8 length of one UTF-16 unit: a surrogate is half of a four-byte
+  sequence. }
+function Utf8UnitLen(C: Char): Integer; inline;
+begin
+  case Ord(C) of
+    0..$7F: Result := 1;
+    $80..$7FF: Result := 2;
+    $D800..$DFFF: Result := 2;
+  else
+    Result := 3;
+  end;
+end;
+
+function Utf8ColumnToCharInLine(const ALine: string; AByteCol: Integer): Integer;
+var
+  LChars, LBytes: Integer;
+begin
+  if AByteCol <= 1 then
+    Exit(AByteCol);
+  LChars := 0;
+  LBytes := 0;
+  while (LChars < Length(ALine)) and (LBytes < AByteCol - 1) do
+  begin
+    Inc(LBytes, Utf8UnitLen(ALine[LChars + 1]));
+    Inc(LChars);
+  end;
+  // Past the line's end the rest counts 1:1. A byte column inside a
+  // sequence (the editor never puts its caret there) lands after that
+  // character.
+  if LBytes < AByteCol - 1 then
+    Inc(LChars, AByteCol - 1 - LBytes);
+  Result := LChars + 1;
+end;
+
+function CharColumnToUtf8InLine(const ALine: string; ACharCol: Integer): Integer;
+var
+  LIdx, LBytes: Integer;
+begin
+  if ACharCol <= 1 then
+    Exit(ACharCol);
+  LBytes := 0;
+  LIdx := 0;
+  while (LIdx < Length(ALine)) and (LIdx < ACharCol - 1) do
+  begin
+    Inc(LBytes, Utf8UnitLen(ALine[LIdx + 1]));
+    Inc(LIdx);
+  end;
+  Inc(LBytes, ACharCol - 1 - LIdx);
+  Result := LBytes + 1;
+end;
+
+function TextRow(const AText: string; ARow: Integer): string;
+var
+  LStart, LLen: Integer;
+begin
+  if FindRow(AText, ARow, LStart, LLen) then
+    Result := Copy(AText, LStart, LLen)
+  else
+    Result := '';
+end;
+
+{ ABytes as strict UTF-8, False when they are not, or are plain ASCII. }
+function TryDecodeUtf8(const ABytes: TBytes; out AText: string): Boolean;
+var
+  LIdx, LNeed: Integer;
+  LMulti: Boolean;
+begin
+  Result := False;
+  LMulti := False;
+  LIdx := 0;
+  while LIdx < Length(ABytes) do
+  begin
+    case ABytes[LIdx] of
+      $00..$7F: LNeed := 0;
+      $C2..$DF: LNeed := 1;
+      $E0..$EF: LNeed := 2;
+      $F0..$F4: LNeed := 3;
+    else
+      Exit;
+    end;
+    if LIdx + LNeed > High(ABytes) then
+      Exit;
+    while LNeed > 0 do
+    begin
+      Inc(LIdx);
+      if (ABytes[LIdx] and $C0) <> $80 then
+        Exit;
+      LMulti := True;
+      Dec(LNeed);
+    end;
+    Inc(LIdx);
+  end;
+  if not LMulti then
+    Exit;
+  AText := TEncoding.UTF8.GetString(ABytes);
+  Result := True;
+end;
+
+function RepairUtf8Misread(const AText: string): string;
+var
+  LIdx: Integer;
+  LLatin: Boolean;
+  LBytes: TBytes;
+begin
+  Result := AText;
+  LLatin := True;
+  for LIdx := 1 to Length(AText) do
+    if Ord(AText[LIdx]) > $FF then
+    begin
+      LLatin := False;
+      Break;
+    end;
+  if LLatin and TryDecodeUtf8(BytesOfString(AText), Result) then
+    Exit;
+  Result := AText;
+  try
+    LBytes := TEncoding.ANSI.GetBytes(AText);
+    // Only a lossless round trip proves every character was one ANSI byte.
+    if (TEncoding.ANSI.GetString(LBytes) = AText) and
+       TryDecodeUtf8(LBytes, Result) then
+      Exit;
+  except
+    on EEncodingError do ;
+  end;
+  Result := AText;
+end;
+
+function Utf8ColumnToChar(const AText: string; ARow, AByteCol: Integer): Integer;
+begin
+  if AByteCol <= 1 then
+    Exit(AByteCol);
+  Result := Utf8ColumnToCharInLine(TextRow(AText, ARow), AByteCol);
+end;
+
+function CharColumnToUtf8(const AText: string; ARow, ACharCol: Integer): Integer;
+begin
+  if ACharCol <= 1 then
+    Exit(ACharCol);
+  Result := CharColumnToUtf8InLine(TextRow(AText, ARow), ACharCol);
 end;
 
 end.

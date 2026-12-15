@@ -794,7 +794,7 @@ begin
      SameText(LView.Buffer.FileName, AFilePath) then
   begin
     ARow := LView.Buffer.EditPosition.Row;
-    ACol := LView.Buffer.EditPosition.Column;
+    ACol := CaretCharColumn(LView);
   end;
 end;
 

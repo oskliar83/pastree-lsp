@@ -233,7 +233,8 @@ implementation
 uses
   System.SysUtils, System.Types, System.StrUtils,
   System.UITypes, PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.FormModules,
-  PasTreeIdePlugin.Settings;   // the Highlighting tab's type colour
+  PasTreeIdePlugin.Settings,   // the Highlighting tab's type colour
+  PasLsp.SourceText;           // CharColumnToUtf8InLine
 
 { ------------------------------------------------------------------------- }
 { The display tokenizer                                                      }
@@ -259,14 +260,17 @@ const
     'then', 'threadvar', 'to', 'try', 'type', 'unit', 'until', 'uses', 'var',
     'while', 'with', 'xor');
 
+// A non-ASCII letter is an identifier letter to Delphi: left out, the `1`
+// of a Cyrillic `X1` painted as a number.
 function IsIdentStart(AChar: Char): Boolean; inline;
 begin
-  Result := CharInSet(AChar, ['A' .. 'Z', 'a' .. 'z', '_']);
+  Result := CharInSet(AChar, ['A' .. 'Z', 'a' .. 'z', '_']) or (Ord(AChar) > $7F);
 end;
 
 function IsIdentChar(AChar: Char): Boolean; inline;
 begin
-  Result := CharInSet(AChar, ['A' .. 'Z', 'a' .. 'z', '0' .. '9', '_']);
+  Result := CharInSet(AChar, ['A' .. 'Z', 'a' .. 'z', '0' .. '9', '_'])
+    or (Ord(AChar) > $7F);
 end;
 
 procedure PromoteDirectives(const AText: string;
@@ -1019,9 +1023,18 @@ type
       Wrap: Boolean): TRect;
   end;
 
+{ The IDE jumps to this column in its own unit, UTF-8 BYTES of the line
+  (the caret landed inside a Cyrillic name left of the hit, 2026-12-14).
+  FCol counts characters; the snippet holds the line from some point on,
+  the hit at FMatchStart, so the bytes the snippet's non-ASCII letters add
+  before the hit are what moves it. A part cut from the front of the line
+  is indentation, ASCII. }
 function TResultRow.GetColumnNumber: Integer;
 begin
   Result := FCol;
+  if not (FIsHeader or FIsTitle or FIsNote) and (FMatchStart > 1) and
+     (FMatchStart <= Length(FText) + 1) then
+    Inc(Result, CharColumnToUtf8InLine(FText, FMatchStart) - FMatchStart);
 end;
 
 function TResultRow.GetFileName: string;

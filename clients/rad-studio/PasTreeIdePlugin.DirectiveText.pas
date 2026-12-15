@@ -19,6 +19,9 @@ unit PasTreeIdePlugin.DirectiveText;
 
 interface
 
+uses
+  System.Types;
+
 /// <summary>
 /// Locates a conditional symbol at 1-based column ACol of ALine. On success
 /// AFrom/ATo bracket the identifier, ATo exclusive.
@@ -43,8 +46,24 @@ function InheritedKeywordAt(const ALine: string; ACol: Integer;
 /// GetCodeInsightType nor AsyncGotoDefinitionEx, and the IDE drew no
 /// Ctrl+hover underline - so the click and the underline are the plugin's
 /// (PasTreeIdePlugin.GotoDeclaration, PasTreeIdePlugin.CtrlHoverLink).
+/// And a name holding a non-ASCII letter (NonAsciiNameAt).
 /// </summary>
 function UnaskedLinkAt(const ALine: string; ACol: Integer;
+  out AFrom, ATo: Integer): Boolean;
+
+/// <summary>
+/// The identifier covering 1-based ACol when it holds a letter outside
+/// ASCII - `XXX` in Cyrillic - in code, not in a string or a comment of
+/// this line. The IDE's own Ctrl+Click chain does not see such a name: it
+/// drew no underline under it, and asked AsyncGotoDefinitionEx about char
+/// 18 where the click was on char 29, or not at all (2026-12-14, a line
+/// `Result := XXX(1, 2) and YYY();` with both names Cyrillic). So the click
+/// and the underline are ours, as for the two cases above - and so for any
+/// identifier right of a non-ASCII letter on the line, ASCII or not: the IDE
+/// reads the pointer's column as UTF-8 bytes there and lands on a name to
+/// the left.
+/// </summary>
+function NonAsciiNameAt(const ALine: string; ACol: Integer;
   out AFrom, ATo: Integer): Boolean;
 
 /// <summary>
@@ -66,6 +85,37 @@ function IdentRunAt(const S: string; ACol: Integer;
 /// UnderDottedHead).
 /// </summary>
 function DottedHeadBefore(const ALine: string; ACol: Integer): string;
+
+/// <summary>
+/// The x of the point AOffset characters into a run (0 = its left edge),
+/// proportionally within the run's own rect by the CELLS its characters
+/// take: the editor draws an East Asian wide character - a CJK ideograph,
+/// a Hangul syllable, a full-width form - two cells wide, and counting
+/// characters put every type colour right of one some cells too far left
+/// (Alex, 2026-12-14, `function X(Y, Z: Integer): Boolean` in Chinese). An
+/// offset outside the run counts one cell per character.
+/// </summary>
+function RunX(const ARect: TRect; const AText: string; AOffset: Integer): Integer;
+
+/// <summary>
+/// The cells the editor draws C in: 2 for an East Asian wide character,
+/// 0 for the low half of a surrogate pair (the high half counts the pair),
+/// 1 otherwise.
+/// </summary>
+function CharCells(C: Char): Integer;
+
+/// <summary>
+/// The 1-based character column of ALine holding 1-based CELL column
+/// ACellCol - what the editor counts a pointer position in, a wide
+/// character taking two (CharCells). Past the text one cell is one column.
+/// </summary>
+function CellColumnToChar(const ALine: string; ACellCol: Integer): Integer;
+
+/// <summary>
+/// The cells the first ACount characters of AText take (CharCells); a
+/// character past its end counts one.
+/// </summary>
+function CellsOf(const AText: string; ACount: Integer): Integer;
 
 implementation
 
@@ -314,7 +364,42 @@ function UnaskedLinkAt(const ALine: string; ACol: Integer;
   out AFrom, ATo: Integer): Boolean;
 begin
   Result := DirectiveNameAt(ALine, ACol, AFrom, ATo)
-    or InheritedKeywordAt(ALine, ACol, AFrom, ATo);
+    or InheritedKeywordAt(ALine, ACol, AFrom, ATo)
+    or NonAsciiNameAt(ALine, ACol, AFrom, ATo);
+end;
+
+const
+  // Reserved words: a run IdentRunAt finds that names nothing.
+  cReservedWords: array [0 .. 63] of string = ('and', 'array', 'as', 'asm',
+    'begin', 'case', 'class', 'const', 'constructor', 'destructor',
+    'dispinterface', 'div', 'do', 'downto', 'else', 'end', 'except',
+    'exports', 'file', 'finalization', 'finally', 'for', 'function', 'goto',
+    'if', 'implementation', 'in', 'inherited', 'initialization', 'inline',
+    'interface', 'is', 'label', 'library', 'mod', 'nil', 'not', 'object',
+    'of', 'or', 'packed', 'procedure', 'program', 'property', 'raise',
+    'record', 'repeat', 'resourcestring', 'set', 'shl', 'shr', 'string',
+    'then', 'threadvar', 'to', 'try', 'type', 'unit', 'until', 'uses', 'var',
+    'while', 'with', 'xor');
+
+function NonAsciiNameAt(const ALine: string; ACol: Integer;
+  out AFrom, ATo: Integer): Boolean;
+var
+  LIdx: Integer;
+  LWord: string;
+begin
+  Result := False;
+  if not IdentRunAt(ALine, ACol, AFrom, ATo) then
+    Exit;
+  LWord := Copy(ALine, AFrom, ATo - AFrom);
+  for LIdx := Low(cReservedWords) to High(cReservedWords) do
+    if SameText(LWord, cReservedWords[LIdx]) then
+      Exit;
+  // From the line's start, not the name's: right of a non-ASCII letter the
+  // IDE reads the pointer's character column as a byte column, so it
+  // underlines and resolves the name some letters left of an ASCII name too.
+  for LIdx := 1 to ATo - 1 do
+    if Ord(ALine[LIdx]) > $7F then
+      Exit(IsCodeAt(ALine, AFrom));
 end;
 
 function DottedHeadBefore(const ALine: string; ACol: Integer): string;
@@ -348,6 +433,64 @@ begin
     Dec(LIdx);
   if LFrom <= LIdx then
     Result := Copy(ALine, LFrom, LIdx - LFrom + 1);
+end;
+
+{ Two for an East Asian wide character, one otherwise; a surrogate pair
+  counts its two cells on the high half. }
+function CharCells(C: Char): Integer;
+begin
+  case Ord(C) of
+    $1100..$115F, $2E80..$303E, $3041..$33FF, $3400..$4DBF, $4E00..$9FFF,
+    $A000..$A4CF, $AC00..$D7A3, $F900..$FAFF, $FE30..$FE4F, $FF00..$FF60,
+    $FFE0..$FFE6, $D800..$DBFF:
+      Result := 2;
+    $DC00..$DFFF:
+      Result := 0;
+  else
+    Result := 1;
+  end;
+end;
+
+function CellsOf(const AText: string; ACount: Integer): Integer;
+var
+  LIdx: Integer;
+begin
+  Result := 0;
+  for LIdx := 1 to ACount do
+    if LIdx <= Length(AText) then
+      Inc(Result, CharCells(AText[LIdx]))
+    else
+      Inc(Result);
+end;
+
+function RunX(const ARect: TRect; const AText: string; AOffset: Integer): Integer;
+var
+  LTotal, LCells: Integer;
+begin
+  LTotal := CellsOf(AText, Length(AText));
+  if LTotal < 1 then
+    Exit(ARect.Left);
+  if AOffset >= 0 then
+    LCells := CellsOf(AText, AOffset)
+  else
+    LCells := AOffset;
+  // MulDiv's rounding without Winapi: this unit links nothing.
+  Result := ARect.Left + Round(Int64(LCells) * ARect.Width / LTotal);
+end;
+
+function CellColumnToChar(const ALine: string; ACellCol: Integer): Integer;
+var
+  LIdx, LCells, LWidth: Integer;
+begin
+  LCells := 0;
+  for LIdx := 1 to Length(ALine) do
+  begin
+    LWidth := CharCells(ALine[LIdx]);
+    if ACellCol - 1 < LCells + LWidth then
+      Exit(LIdx);
+    Inc(LCells, LWidth);
+  end;
+  Result := Length(ALine) + 1 + (ACellCol - 1 - LCells);
 end;
 
 end.

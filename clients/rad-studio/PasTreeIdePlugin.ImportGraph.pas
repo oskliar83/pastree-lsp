@@ -70,7 +70,7 @@ uses
   Winapi.Windows,
   System.SysUtils, System.StrUtils, System.Generics.Collections,
   Vcl.Dialogs, Vcl.Forms,
-  PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.LspSession,
+  PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.LspSession, PasTreeIdePlugin.LspDocuments,
   PasTreeIdePlugin.ResultRows, PasTreeIdePlugin.WaitDialog,
   PasTreeIdePlugin.RenameToolbar;
 
@@ -319,7 +319,7 @@ begin
     GRunning := True;
     ShowWaitDialog('Building the unit import graph...');
     LspImportGraph(LFile, AView.Buffer.EditPosition.Row,
-      AView.Buffer.EditPosition.Column, '',
+      CaretCharColumn(AView), '',
       procedure(ASuccess: Boolean; const AGraph: TLspImportGraph;
         const AError: string)
       begin

@@ -107,7 +107,7 @@ implementation
 uses
   System.SysUtils, System.Character, System.Generics.Collections,
   Vcl.Dialogs,
-  PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.LspSession, PasTreeIdePlugin.ResultRows,
+  PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.LspSession, PasTreeIdePlugin.LspDocuments, PasTreeIdePlugin.ResultRows,
   PasTreeIdePlugin.WaitDialog, PasTreeIdePlugin.GroupScope,
   PasTreeIdePlugin.RenameToolbar,
   PasTreeIdePlugin.FindReferences;   // IdentifierAt, GetOrCreateResultTab
@@ -524,7 +524,7 @@ begin
 
     LCursorFile := AView.Buffer.FileName;
     LRow := AView.Buffer.EditPosition.Row;
-    LCol := AView.Buffer.EditPosition.Column;
+    LCol := CaretCharColumn(AView);
 
     // Which projects of the group to ask - the scope dialog, in a group of
     // two or more; Cancel there cancels the command. See Find References.

@@ -97,7 +97,8 @@ uses
   PasTreeIdePlugin.KeyBindings,
   PasTreeIdePlugin.CrashLog,
   PasTreeIdePlugin.TooltipSymbolInsight,
-  PasTreeIdePlugin.LspSession;
+  PasTreeIdePlugin.LspSession,
+  PasTreeIdePlugin.LspDocuments;
 
 const
   cMenuCategory = 'PasTreeIdePluginMenuCategory';
@@ -599,7 +600,7 @@ begin
   end;
   LFile := LView.Buffer.FileName;
   LRow := LView.Buffer.EditPosition.Row;
-  LCol := LView.Buffer.EditPosition.Column;
+  LCol := CaretCharColumn(LView);
   if (GetTickCount - FGateTick <= cGateReuseMs) and (FGateRow = LRow) and
      (FGateCol = LCol) and SameText(FGateFile, LFile) then
     Exit(FGate.Known);
@@ -970,6 +971,11 @@ begin
   // Error Insight - and the IDE's level is put in step with that choice here,
   // once per start, in case Tools > Options changed it since (in the Pascal
   // option set, like the provider above).
+  // Type names in their own colour, from the server's semantic tokens.
+  // Registered BEFORE the squiggles: a run's painters are called in this
+  // order, and a type colour (a run with a wide character is repainted
+  // whole, PasTreeIdePlugin.SemanticPaint) wipes what was drawn under it.
+  InitializeSemanticPaint;
   InitializeErrorPaint;
   ApplyErrorInsightChoice;
   // The IDE's own Error Insight marks, Structure View Errors folder and
@@ -985,8 +991,6 @@ begin
   // The crash log's "every AV, not only ours" switch - pushed, since the
   // handler must not read settings. Faults before this line are filtered.
   SetCrashLogAll(LogAllIdeCrashes);
-  // Type names in their own colour, from the server's semantic tokens.
-  InitializeSemanticPaint;
   // The Ctrl+hover underline the IDE does not draw with PasTree selected
   // (a conditional symbol, `inherited`) - see the unit.
   InitializeCtrlHoverLink;

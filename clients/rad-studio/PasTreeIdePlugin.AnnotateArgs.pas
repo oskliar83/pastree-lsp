@@ -103,11 +103,9 @@ begin
   SetLength(LEnds, Length(AAnswer.Edits));
   for LIdx := 0 to High(AAnswer.Edits) do
   begin
-    LCharPos.Line := AAnswer.Edits[LIdx].Row;
-    LCharPos.CharIndex := AAnswer.Edits[LIdx].Col - 1;
+    LCharPos := EditCharPos(AView, AAnswer.Edits[LIdx].Row, AAnswer.Edits[LIdx].Col);
     LStarts[LIdx] := AView.CharPosToPos(LCharPos);
-    LCharPos.Line := AAnswer.Edits[LIdx].EndRow;
-    LCharPos.CharIndex := AAnswer.Edits[LIdx].EndCol - 1;
+    LCharPos := EditCharPos(AView, AAnswer.Edits[LIdx].EndRow, AAnswer.Edits[LIdx].EndCol);
     LEnds[LIdx] := AView.CharPosToPos(LCharPos);
     // A range reading backwards would delete forever, and an edit before the
     // previous one would fail the writer mid-call, leaving half the names in
@@ -150,7 +148,7 @@ begin
   if not Assigned(LPos) then
     Exit;
   LRow := LPos.Row;
-  LCol := LPos.Column;
+  LCol := CaretCharColumn(AView);
   LFileName := AView.Buffer.FileName;
   // THE DIALOG FIRST, the request after: the buffer length is taken once the
   // user has answered, so typing while the dialog is up (it is modal, so
@@ -247,7 +245,7 @@ begin
     Exit;
   LScope := '';
   LGate := LspFindAllAt(LView.Buffer.FileName,
-    LView.Buffer.EditPosition.Row, LView.Buffer.EditPosition.Column,
+    LView.Buffer.EditPosition.Row, CaretCharColumn(LView),
     cKeyGateBudgetMs);
   if LGate.Known then
   begin

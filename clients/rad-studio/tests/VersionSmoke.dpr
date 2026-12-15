@@ -220,6 +220,80 @@ begin
   end;
 end;
 
+/// <summary>
+/// Utf8ColumnToChar / CharColumnToUtf8: the RAD Studio editor's column
+/// counts UTF-8 bytes. The letters are written as codes so this file stays
+/// ASCII: Ye and zhe (U+0415, U+0436) are two bytes each, a smiley
+/// (U+1F600, a surrogate pair) four bytes and two UTF-16 units.
+/// </summary>
+procedure TestColumns;
+const
+  cYe = #$0415;
+  cZhe = #$0436;
+  cSmile = #$D83D#$DE00;
+var
+  LText: string;
+begin
+  // Row 1 ASCII, row 2 the logged case, row 3 the other logged one, row 4
+  // past the BMP; CRLF, then LF, then a lone CR between rows.
+  LText := 'begin'#13#10 +
+    'function ' + cYe + cYe + cYe + ': boo'#10 +
+    '  ' + cZhe + #13 +
+    'x' + cSmile + 'y';
+  Check(Utf8ColumnToChar(LText, 1, 4) = 4, 'an ASCII row converts to itself');
+  // `function XXX: |` - 9 + 6 + 2 = 17 bytes, 14 characters.
+  Check(Utf8ColumnToChar(LText, 2, 18) = 15,
+    'after three Cyrillic letters byte column 18 is character column 15');
+  Check(Utf8ColumnToChar(LText, 2, 21) = 18, 'and the end of `boo` is 18');
+  Check(CharColumnToUtf8(LText, 2, 18) = 21, 'and back: 18 is byte column 21');
+  Check(Utf8ColumnToChar(LText, 2, 10) = 10, 'before the letters nothing moves');
+  Check(Utf8ColumnToChar(LText, 3, 5) = 4,
+    'two spaces and one letter: byte column 5 is character column 4');
+  Check(Utf8ColumnToChar(LText, 3, 7) = 6, 'past the end the rest counts 1:1');
+  Check(CharColumnToUtf8(LText, 3, 6) = 7, 'and back past the end');
+  Check(Utf8ColumnToChar(LText, 4, 6) = 4,
+    'a character outside the BMP: four bytes, two UTF-16 units');
+  Check(CharColumnToUtf8(LText, 4, 4) = 6, 'and back');
+  Check(Utf8ColumnToChar(LText, 9, 30) = 30, 'a row the text lacks is unchanged');
+  Check(Utf8ColumnToChar('', 1, 7) = 7, 'no text is unchanged');
+  Check(TextRow(LText, 3) = '  ' + cZhe, 'TextRow takes a row without its break');
+  Check(Utf8ColumnToCharInLine(TextRow(LText, 2), 21) = 18,
+    'the line-based conversion agrees with the text-based one');
+  Check(CharColumnToUtf8InLine(TextRow(LText, 2), 18) = 21, 'and back');
+
+  // The Code Insight filter taken out of the UTF-8 buffer byte by byte:
+  // U+0436 is D0 B6, U+0416 is D0 96.
+  Check(RepairUtf8Misread(#$D0#$B6#$D0#$B6) = cZhe + cZhe,
+    'UTF-8 read one byte per codepoint is decoded');
+  Check(RepairUtf8Misread(TEncoding.ANSI.GetString(TBytes.Create($D0, $96)))
+    = #$0416, 'UTF-8 read through the ANSI code page is decoded');
+  Check(RepairUtf8Misread(cZhe + cZhe) = cZhe + cZhe,
+    'a real Cyrillic text is left as is');
+  Check(RepairUtf8Misread('Foo') = 'Foo', 'ASCII is left as is');
+  Check(RepairUtf8Misread(#$E9't'#$E9) = #$E9't'#$E9,
+    'a Latin-1 text that is no UTF-8 is left as is');
+
+  // Every UTF-8 size in one line: 'a' 1 byte, Cyrillic 2, CJK (U+503C) 3,
+  // a pair outside the BMP 4 - characters a1 Zhe2 CJK3 pair4-5 b6, bytes
+  // a1 Zhe2-3 CJK4-6 pair7-10 b11.
+  LText := 'a' + cZhe + #$503C + cSmile + 'b';
+  Check(Utf8ColumnToCharInLine(LText, 4) = 3, 'byte 4 is the CJK character');
+  Check(Utf8ColumnToCharInLine(LText, 7) = 4, 'byte 7 is the pair');
+  Check(Utf8ColumnToCharInLine(LText, 11) = 6, 'byte 11 is the last letter');
+  Check(CharColumnToUtf8InLine(LText, 3) = 4, 'and back: CJK at byte 4');
+  Check(CharColumnToUtf8InLine(LText, 4) = 7, 'and back: the pair at byte 7');
+  Check(CharColumnToUtf8InLine(LText, 6) = 11, 'and back: the last at byte 11');
+  // U+503C is E5 80 BC, the pair F0 9F 98 80.
+  Check(RepairUtf8Misread(#$E5#$80#$BC) = #$503C,
+    'a three-byte character read one byte per codepoint is decoded');
+  Check(RepairUtf8Misread(TEncoding.ANSI.GetString(TBytes.Create($E5, $80, $BC)))
+    = #$503C, 'and through the ANSI code page');
+  Check(RepairUtf8Misread(#$F0#$9F#$98#$80) = cSmile,
+    'a four-byte character read one byte per codepoint is decoded');
+  Check(RepairUtf8Misread(#$503C + 'x') = #$503C + 'x',
+    'a real CJK text is left as is');
+end;
+
 begin
   GFailures := 0;
   Writeln('CompareVersions');
@@ -272,6 +346,10 @@ begin
   Writeln;
   Writeln('source text (BOM, and buffer vs file)');
   TestSourceText;
+
+  Writeln;
+  Writeln('editor columns (UTF-8 bytes) vs LSP columns (UTF-16)');
+  TestColumns;
 
   Writeln;
   if GFailures = 0 then

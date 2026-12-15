@@ -4645,8 +4645,11 @@ var
       Exit;
     LTok := AModel.Tree.Source.Files[AFileId].Tokens[LTokIdx];
     if (LTok.Start <> LOff) or (LTok.Len < 2) or
-       not CharInSet(AModel.Tree.Source.Files[AFileId].Source[LOff + 1],
-         ['A'..'Z', 'a'..'z', '_', '0'..'9', '$', '%', '''', '#']) then
+       not (CharInSet(AModel.Tree.Source.Files[AFileId].Source[LOff + 1],
+         ['A'..'Z', 'a'..'z', '_', '0'..'9', '$', '%', '''', '#']) or
+         // a name in another alphabet: an undeclared Chinese name was
+         // underlined over its first character only (2026-12-15)
+         (Ord(AModel.Tree.Source.Files[AFileId].Source[LOff + 1]) > $7F)) then
       Exit;
     AModel.Tree.Source.Files[AFileId].OffsetToLineCol(LTok.Start + LTok.Len,
       LEndLine, LEndCol);
@@ -11509,7 +11512,15 @@ begin
         LDisk := LDoc.Text;   // see FileMatches: a decode difference is not an edit
       // The file moved under a document that matched it: the analysis holds
       // the OLD text for it, which the signature said by leaving it out.
-      if not LDoc.Differs and (LDisk <> LDoc.DiskText) then
+      // Not only a document that matches it NOW (0.96.14): the editor's own
+      // write - the plugin's Rename edits the buffer and saves it - sends
+      // the new text BEFORE the watcher reports the file, so the document
+      // differs from the old file at this moment and matches the new one a
+      // line below; the rebuild was dropped all the same and the renamed
+      // class lost its type colour until the next keystroke. A differing
+      // document the lists name already is left alone by NoteAnalyzedText;
+      // one they do not name was analyzed as its file was.
+      if LDisk <> LDoc.DiskText then
         NoteAnalyzedText(LDoc.Path, LDoc.DiskText);
       FDocs.SetDiskText(LPath, LDisk);
       LogDetail(ASource + ': ' + TPath.GetFileName(LPath) +

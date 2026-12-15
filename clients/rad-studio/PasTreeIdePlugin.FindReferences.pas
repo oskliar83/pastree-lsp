@@ -101,9 +101,10 @@ uses
   Winapi.Windows, System.SysUtils, System.Character, System.Classes,
   System.Generics.Collections, Vcl.Dialogs, Vcl.Forms, Vcl.Menus,
   PasTreeIdePlugin.KeyBindings,
-  PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.LspSession, PasTreeIdePlugin.ResultRows,
+  PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.LspSession, PasTreeIdePlugin.LspDocuments, PasTreeIdePlugin.ResultRows,
   PasTreeIdePlugin.WaitDialog, PasTreeIdePlugin.GroupScope,
-  PasTreeIdePlugin.Settings, PasTreeIdePlugin.RenameToolbar;
+  PasTreeIdePlugin.Settings, PasTreeIdePlugin.RenameToolbar,
+  PasTreeIdePlugin.DirectiveText;   // IdentRunAt
 
 const
   // The tab's name before the subject: "References: TFoo" - no "Find" in
@@ -392,7 +393,8 @@ begin
     if ALine[LPos] = '&' then
       Inc(LPos);
     LSegStart := LPos;
-    while (LPos <= Length(ALine)) and CharInSet(ALine[LPos], cWord) do
+    while (LPos <= Length(ALine)) and (CharInSet(ALine[LPos], cWord) or
+      (Ord(ALine[LPos]) > $7F)) do
       Inc(LPos);
     if LPos = LSegStart then
       Break;
@@ -482,7 +484,13 @@ var
       // qualifier: the hit starts at its first segment and the identifier
       // clicked is one of the others. The whole name is the match.
       LMatchLen := DottedMatchLen(LDisplay, LMatchStart, AIdentifier);
-    if LMatchLen = 0 then
+    // Nothing to highlight, but the hit's place in the line is still told:
+    // the row turns it into the IDE's own column (TResultRow.GetColumnNumber),
+    // and without it a row right of an ideograph opened three bytes a letter
+    // short (Alex, 2026-12-15 - the search was asked with the caret after
+    // the name, and no name was read for the title).
+    if (LMatchLen = 0) and
+       ((LMatchStart < 1) or (LMatchStart > Length(LDisplay) + 1)) then
       LMatchStart := 0;
     LAt := GetTickCount64;
     LMessageServices.AddCustomMessage(
@@ -585,8 +593,6 @@ end;
 /// alongside the hits.
 /// </summary>
 function IdentifierAt(const AFileName: string; ARow, ACol: Integer): string;
-const
-  cWordChars = ['A'..'Z', 'a'..'z', '0'..'9', '_'];
 var
   LLines: TArray<string>;
   LLine: string;
@@ -597,20 +603,13 @@ begin
   if (ARow < 1) or (ARow > Length(LLines)) then
     Exit;
   LLine := LLines[ARow - 1];
-  if (ACol < 1) or (ACol > Length(LLine)) then
-    Exit;
-  // Only ASCII word characters: a Pascal identifier cannot contain anything
-  // else, and treating a non-ASCII letter as a boundary is harmless here (the
-  // worst case is a shorter title on a hit inside a string literal).
-  if not CharInSet(LLine[ACol], cWordChars) then
-    Exit;
-  LStart := ACol;
-  while (LStart > 1) and CharInSet(LLine[LStart - 1], cWordChars) do
-    Dec(LStart);
-  LEnd := ACol;
-  while (LEnd < Length(LLine)) and CharInSet(LLine[LEnd + 1], cWordChars) do
-    Inc(LEnd);
-  Result := Copy(LLine, LStart, LEnd - LStart + 1);
+  // A Delphi identifier may hold non-ASCII letters: an ASCII-only scan
+  // titled a search for a Cyrillic `X1` "1" (2026-12-14). The caret just
+  // after a name is on it too, as the server reads it: the title of such a
+  // search was "" (2026-12-15).
+  if IdentRunAt(LLine, ACol, LStart, LEnd) or
+     IdentRunAt(LLine, ACol - 1, LStart, LEnd) then
+    Result := Copy(LLine, LStart, LEnd - LStart);
 end;
 
 { Two requests, deliberately.
@@ -645,7 +644,7 @@ begin
 
     LCursorFile := AView.Buffer.FileName;
     LRow := AView.Buffer.EditPosition.Row;
-    LCol := AView.Buffer.EditPosition.Column;
+    LCol := CaretCharColumn(AView);
     // Read once, here: the request and the report's title must agree.
     LImplHeaders := FindReferencesImplHeaders;
 

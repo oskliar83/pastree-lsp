@@ -235,6 +235,46 @@ procedure IdeToLsp(ARow, ACol: Integer; out ALine, ACharacter: Integer);
 procedure LspToIde(ALine, ACharacter: Integer; out ARow, ACol: Integer);
 
 /// <summary>
+/// The caret's 1-based CHARACTER column in AView - the column every request
+/// takes and every answer gives. NEVER IOTAEditPosition.Column for that: it
+/// counts the UTF-8 bytes of the buffer, so after `  ж` it is 5 where the
+/// character column is 4, and every request made right of a Cyrillic letter
+/// went to the wrong place (2026-12-12: `function XXX: |`, a Cyrillic name,
+/// was answered as an expression instead of a type). The caret is read from
+/// CursorPos, a SCREEN column: cells, where a tab is several and a CJK
+/// ideograph two. ConvertPos takes the tabs out and nothing else, and the
+/// line's text walks the remaining cells back to characters (see the
+/// implementation; clients/rad-studio/SPEC.md, "Columns", has every unit the
+/// IDE counts in). A caret past the end of its line (virtual space) reads as
+/// that many columns past the end. Nothing that takes the caret needs them -
+/// Block Close, the one request made there, reads only the line.
+/// </summary>
+function CaretCharColumn(const AView: IOTAEditView): Integer;
+
+/// <summary>
+/// The TOTACharPos of a 1-based CHARACTER column of the text the server was
+/// sent for AView's file - what IOTAEditView.CharPosToPos turns into a buffer
+/// offset. Its CharIndex counts the line's UTF-8 BYTES: handed the character
+/// index, every edit right of a non-ASCII letter went into the buffer that
+/// many bytes early - Complete Class on `XXX = class`, a Cyrillic name, wrote
+/// its members between the name and the `=` (Alex, 2026-12-15). Every applier
+/// that writes an answer's edits goes through here.
+/// </summary>
+function EditCharPos(const AView: IOTAEditView; ARow, ACol: Integer): TOTACharPos;
+
+/// <summary>
+/// Code Insight's (ALine, ACharIndex) for a request made AT THE CARET -
+/// parameter hints and their recount - as a 1-based character column. The
+/// IDE fills ACharIndex from the caret's byte column there (the probe of
+/// 2026-12-12: 17 beside CursorPos.Col 15), while Go to Definition's comes
+/// from the mouse and counts characters. When the top view of AFileName has
+/// its caret on ALine at that byte column, the caret's own character column
+/// is the answer; otherwise ACharIndex + 1 as given.
+/// </summary>
+function CaretParamCharColumn(const AFileName: string;
+  ALine, ACharIndex: Integer): Integer;
+
+/// <summary>
 /// True for a file extension whose contents PasTree can be asked about. The
 /// .dpr/.dpk matter as much as .pas here - Ctrl+Click inside the program's own
 /// uses clause is exactly the three-identity case this project cares about -
@@ -290,6 +330,8 @@ uses
   Winapi.ActiveX,
   IStreams,
   PasLsp.SourceText,
+  PasTreeIdePlugin.DirectiveText,   // CellColumnToChar
+  PasTreeIdePlugin.LspSession,      // LspSourceTextOf
   PasTreeIdePlugin.Timing;
 
 { The IDE's memory stream of AView's buffer, nil when it cannot be had. }
@@ -484,6 +526,55 @@ procedure LspToIde(ALine, ACharacter: Integer; out ARow, ACol: Integer);
 begin
   ARow := ALine + 1;
   ACol := ACharacter + 1;
+end;
+
+function CaretCharColumn(const AView: IOTAEditView): Integer;
+var
+  LEditPos: TOTAEditPos;
+  LCharPos: TOTACharPos;
+begin
+  LEditPos := AView.CursorPos;
+  AView.ConvertPos(True, LEditPos, LCharPos);
+  Result := LCharPos.CharIndex + 1;
+  // CELLS, NOT CHARACTERS: CursorPos is a screen column and ConvertPos only
+  // takes the tabs out of it, so right of a two-cell character - a CJK
+  // ideograph - the index is one more per such character (read off the way
+  // back, which answered index + 1 for any index: PasTreeIdePlugin.
+  // GotoDeclaration.MoveCaretCentred, 2026-12-15; Cyrillic is one cell a
+  // letter and never showed it). The line's text walks the cells back to
+  // characters. Asked for only when a non-ASCII character or a tab is left
+  // of the caret - the byte column and the screen column differ - so a
+  // plain line costs nothing.
+  if AView.Buffer.EditPosition.Column <> LEditPos.Col then
+    Result := CellColumnToChar(
+      TextRow(LspSourceTextOf(AView.Buffer.FileName), LEditPos.Line), Result);
+end;
+
+function EditCharPos(const AView: IOTAEditView; ARow, ACol: Integer): TOTACharPos;
+begin
+  Result.Line := ARow;
+  Result.CharIndex := ACol - 1;
+  if (ACol > 1) and Assigned(AView) and Assigned(AView.Buffer) then
+    Result.CharIndex := CharColumnToUtf8InLine(
+      TextRow(LspSourceTextOf(AView.Buffer.FileName), ARow), ACol) - 1;
+end;
+
+function CaretParamCharColumn(const AFileName: string;
+  ALine, ACharIndex: Integer): Integer;
+var
+  LServices: IOTAEditorServices;
+  LView: IOTAEditView;
+begin
+  Result := ACharIndex + 1;
+  if not Supports(BorlandIDEServices, IOTAEditorServices, LServices) then
+    Exit;
+  LView := LServices.TopView;
+  if not Assigned(LView) or not Assigned(LView.Buffer) or
+     not SameText(LView.Buffer.FileName, AFileName) then
+    Exit;
+  if (LView.Buffer.EditPosition.Row = ALine) and
+     (LView.Buffer.EditPosition.Column = ACharIndex + 1) then
+    Result := CaretCharColumn(LView);
 end;
 
 function IsPascalSourceFile(const AFileName: string): Boolean;

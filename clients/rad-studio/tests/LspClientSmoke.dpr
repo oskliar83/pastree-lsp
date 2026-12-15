@@ -6311,6 +6311,25 @@ begin
       'open and reloaded: the rebuild was not dropped');
     Check(CountOf(ReadLogFile(LLog), 'analysis done: full rebuild') = LRebuilds,
       'open and reloaded: no full rebuild');
+
+    // THE OTHER ORDER (0.96.14): the editor writes the file itself - the
+    // plugin's Rename edits the buffer and saves - so the new text arrives
+    // FIRST and the report of the write after it. The document differs from
+    // the old file for a moment and matches the new one after the report;
+    // the rebuild was dropped, and a renamed class kept its old tokens.
+    LText := 'unit DUnit;'#13#10'interface'#13#10 +
+      '// one'#13#10'// two'#13#10'// three'#13#10'// four'#13#10 +
+      '// five'#13#10'procedure DFoo;'#13#10'implementation'#13#10 +
+      'procedure DFoo; begin end;'#13#10'end.'#13#10;
+    TFile.WriteAllText(LUnit, LText);
+    SendDidChange(LUnit, LText);
+    SendDidChangeWatched(LUnit);
+    Check(DefinitionLine = 10,
+      'edited and saved: definition follows the implementation down to line 11');
+    Check(CountOf(ReadLogFile(LLog), 'scheduled rebuild dropped') = LIncr,
+      'edited and saved: the rebuild was not dropped');
+    Check(CountOf(ReadLogFile(LLog), 'analysis done: full rebuild') = LRebuilds,
+      'edited and saved: no full rebuild');
   finally
     GClient := LSaved;
     LOwn.Free;

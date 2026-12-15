@@ -74,6 +74,8 @@ uses
   System.UITypes,
   Vcl.Menus,
   Vcl.Dialogs,
+  PasLsp.SourceText,               // TextRow, Utf8ColumnToCharInLine
+  PasTreeIdePlugin.DirectiveText,  // CellsOf
   PasTreeIdePlugin.FormatText,
   PasTreeIdePlugin.KeyBindings,
   PasTreeIdePlugin.LspDocuments,
@@ -121,14 +123,19 @@ procedure ApplyFormatEdits(const AView: IOTAEditView;
   const AByteEdits: TArray<TFormatByteEdit>);
 var
   LWriter: IOTAEditWriter;
-  LIdx, LCaretOfs, LScreenRow: Integer;
+  LIdx, LCaretOfs, LScreenRow, LChars: Integer;
+  LLine: string;
   LCharPos: TOTACharPos;
   LEditPos: TOTAEditPos;
 begin
   LEditPos := AView.CursorPos;
   LScreenRow := LEditPos.Line - AView.TopRow;
-  AView.ConvertPos(True, LEditPos, LCharPos);
-  LCaretOfs := AView.CharPosToPos(LCharPos);
+  // The caret's buffer offset, from its CHARACTER column: CursorPos counts
+  // cells and a TOTACharPos bytes (PasTreeIdePlugin.LspDocuments), and
+  // ConvertPos between the two only takes out the tabs - right of a
+  // non-ASCII letter the caret came back somewhere else (2026-12-15).
+  LCaretOfs := AView.CharPosToPos(
+    EditCharPos(AView, LEditPos.Line, CaretCharColumn(AView)));
 
   LWriter := AView.Buffer.CreateUndoableWriter;
   if not Assigned(LWriter) then
@@ -147,6 +154,13 @@ begin
 
   LCharPos := AView.PosToCharPos(MapOffsetThroughEdits(LCaretOfs, AByteEdits));
   AView.ConvertPos(False, LEditPos, LCharPos);
+  // Bytes back to cells, over the line as it reads NOW - only where they
+  // differ, so a plain line keeps the IDE's own tab handling.
+  LLine := TextRow(StripLeadingBom(string(UTF8String(
+    ReadModuleBufferUtf8(ModuleOfView(AView))))), LCharPos.Line);
+  LChars := Utf8ColumnToCharInLine(LLine, LCharPos.CharIndex + 1);
+  if LChars <> LCharPos.CharIndex + 1 then
+    LEditPos.Col := CellsOf(LLine, LChars - 1) + 1;
   AView.CursorPos := LEditPos;
   if LEditPos.Line - LScreenRow >= 1 then
     AView.SetTopLeft(LEditPos.Line - LScreenRow, AView.LeftColumn);

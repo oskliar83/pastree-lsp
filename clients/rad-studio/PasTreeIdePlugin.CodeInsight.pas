@@ -176,7 +176,9 @@ uses
   ToolsAPI,
   PasTreeIdePlugin.IdeUI,
   PasTreeIdePlugin.LspSession,
+  PasTreeIdePlugin.CtrlHoverLink,   // CtrlHoverLinkVerdict
   PasTreeIdePlugin.LspDocuments,
+  PasLsp.SourceText,                // RepairUtf8Misread
   PasTreeIdePlugin.DcuNames,
   PasTreeIdePlugin.DcuSource,
   PasTreeIdePlugin.DirectiveText,   // DottedHeadBefore
@@ -1295,12 +1297,20 @@ begin
 end;
 
 procedure TPasSymbolList.SetFilter(const FilterText: string);
+var
+  LFilter: string;
 begin
-  FFilter := FilterText;
-  Rebuild(FilterText);
-  TraceList(Format('SetFilter("%s") -> %d of %d', [FilterText,
+  // The IDE takes the filter out of its UTF-8 buffer byte by byte: a
+  // Cyrillic letter arrives as two characters (PasLsp.SourceText).
+  LFilter := RepairUtf8Misread(FilterText);
+  if LFilter <> FilterText then
+    TraceList(Format('SetFilter: "%s" read as UTF-8 is "%s"',
+      [FilterText, LFilter]));
+  FFilter := LFilter;
+  Rebuild(LFilter);
+  TraceList(Format('SetFilter("%s") -> %d of %d', [LFilter,
     Length(FVisible), Length(FAll)]));
-  ShowCompletionCounts(Length(FVisible), Length(FAll), FilterText,
+  ShowCompletionCounts(Length(FVisible), Length(FAll), LFilter,
     FOptions.EditorFont);
 end;
 
@@ -1670,6 +1680,8 @@ type
     {$IF Declared(IOTAAsyncCodeInsightManager290)} IOTAAsyncCodeInsightManager290, {$IFEND}
     IOTACodeInsightManager90, INTACustomDrawCodeInsightViewer,
     IOTAPrimaryCodeInsightManager, IOTACodeInsightManagerEnvOptions,
+    // The IDE's own Ctrl+hover test, corrected - see EnableGotoDefinition.
+    {$IF Declared(IOTACodeInsightUIOverride)} IOTACodeInsightUIOverride, {$IFEND}
     // No methods: answering it tells the IDE that Error Insight for our files
     // comes from us, so its parse hooks stop wiping the marks
     // PasTreeIdePlugin.NativeErrorInsight puts on the buffers (2026-10-23).
@@ -1796,6 +1808,13 @@ type
     { INTACustomDrawCodeInsightViewer }
     procedure DrawLine(Index: Integer; Canvas: TCanvas; var Rect: TRect;
       DrawingHintText: Boolean; DoDraw: Boolean; var DefaultDraw: Boolean);
+{$IF Declared(IOTACodeInsightUIOverride)}
+    { IOTACodeInsightUIOverride }
+    procedure EnableTooltip(const AFileName: string; AElement: Integer;
+      ATooltipPos: TOTAEditPos; var AEnabled: Boolean);
+    procedure EnableGotoDefinition(const AEditView: IOTAEditView;
+      AElement: Integer; ATooltipPos: TOTAEditPos; var AEnabled: Boolean);
+{$IFEND}
     { IOTAPrimaryCodeInsightManager - see GetContext }
     function GetContext: TOTACodeCompletionContext;
     { IDispatch, which IOTAPrimaryCodeInsightManager derives from: nothing
@@ -1827,6 +1846,33 @@ begin
   end;
   Result := inherited QueryInterface(IID, Obj);
 end;
+
+{$IF Declared(IOTACodeInsightUIOverride)}
+procedure TPasCodeInsightManager.EnableTooltip(const AFileName: string;
+  AElement: Integer; ATooltipPos: TOTAEditPos; var AEnabled: Boolean);
+begin
+  // The IDE's own answer stands.
+end;
+
+{ ASKED ON EVERY MOUSE MOVE WITH CTRL DOWN (coreide370,
+  TCustomEditControl.MouseMove -> TCodeCompletionManager.SupportGotoDef): the
+  answer is whether the IDE shows the hand and lights its own link, or sets
+  the I-beam. AEnabled arrives as the IDE's own verdict - "the element at
+  ATooltipPos is an identifier" - and ATooltipPos is the pointer's CELL
+  column, less one, which the IDE then reads as a byte column: wrong at or
+  right of any non-ASCII character. There the answer is ours, from the
+  pointer itself (PasTreeIdePlugin.CtrlHoverLink.CtrlHoverLinkVerdict); the
+  position handed in is not used. }
+procedure TPasCodeInsightManager.EnableGotoDefinition(
+  const AEditView: IOTAEditView; AElement: Integer; ATooltipPos: TOTAEditPos;
+  var AEnabled: Boolean);
+var
+  LOurs: Boolean;
+begin
+  if CtrlHoverLinkVerdict(LOurs) then
+    AEnabled := LOurs;
+end;
+{$IFEND}
 
 function TPasCodeInsightManager.CurrentView: IOTAEditView;
 var
@@ -1869,7 +1915,11 @@ end;
 function TPasCodeInsightManager.EditorTokenValidChars(
   PreValidating: Boolean): TSysCharSet;
 begin
-  Result := ['A'..'Z', 'a'..'z', '0'..'9', '_'];
+  // The IDE matches this set against its UTF-8 buffer: a non-ASCII letter
+  // is bytes $80..$FF there, and without them typing one closed the list
+  // and the filter stopped at it (2026-12-14, a Cyrillic name). A set of
+  // AnsiChar cannot name the letters themselves.
+  Result := ['A'..'Z', 'a'..'z', '0'..'9', '_', #$80..#$FF];
 end;
 
 procedure TPasCodeInsightManager.AllowCodeInsight(var Allow: Boolean;
@@ -1919,8 +1969,11 @@ procedure TPasCodeInsightManager.OnEditorKey(Key: Char;
   var CloseViewer: Boolean; var Accept: Boolean);
 begin
   // Identifier characters refine the filter; Enter/Tab accept; anything else
-  // closes without accepting (Escape never reaches here).
-  if CharInSet(Key, ['A'..'Z', 'a'..'z', '0'..'9', '_']) then
+  // closes without accepting (Escape never reaches here). A non-ASCII letter
+  // is an identifier character too: left out, the first Cyrillic letter
+  // typed into an open list closed it (Alex, 2026-12-14).
+  if CharInSet(Key, ['A'..'Z', 'a'..'z', '0'..'9', '_']) or
+     ((Ord(Key) > $7F) and Key.IsLetterOrDigit) then
   begin
     CloseViewer := False;
     Accept := False;
@@ -2038,12 +2091,20 @@ end;
 
 procedure TPasCodeInsightManager.ParameterCodeInsightAnchorPos(
   var EdPos: TOTAEditPos);
+var
+  LView: IOTAEditView;
 begin
   // Anchor the hint at the call's own open paren when we know it.
   if Assigned(FParamListObj) and FParamListObj.Help.Valid then
   begin
     EdPos.Line := FParamListObj.Help.CallRow;
     EdPos.Col := FParamListObj.Help.CallCol;
+    // A TOTAEditPos is a SCREEN column, in cells: a CJK ideograph before
+    // the call is two (PasTreeIdePlugin.GotoDeclaration.MoveCaretCentred).
+    LView := CurrentView;
+    if (EdPos.Col > 1) and Assigned(LView) and Assigned(LView.Buffer) then
+      EdPos.Col := CellsOf(TextRow(LspSourceTextOf(LView.Buffer.FileName),
+        EdPos.Line), EdPos.Col - 1) + 1;
   end;
 end;
 
@@ -2172,9 +2233,10 @@ end;
 { The dotted head of the name typed at the caret (DottedHeadBefore):
   `Vcl.` for `Vcl.Gr|`, '' for `Gr|`, and AHeadCol the editor column it
   starts at. Read leftwards through IOTAEditPosition, as WordAroundCaret,
-  over identifier characters and dots only - a column is the editor's own,
-  and a dotted name holds no tab. }
-function DottedHeadAtCaret(const APos: IOTAEditPosition;
+  over identifier characters and dots only. AHeadCol is counted back from
+  ACaretCol, the caret's CHARACTER column (CaretCharColumn) - APos.Column
+  counts UTF-8 bytes and is used only to walk and to put the caret back. }
+function DottedHeadAtCaret(const APos: IOTAEditPosition; ACaretCol: Integer;
   out AHeadCol: Integer): string;
 var
   LRow, LCol, LSeg: Integer;
@@ -2205,7 +2267,7 @@ begin
   while (LSeg < Length(LText)) and
         (LText[Length(LText) - LSeg] <> '.') do
     Inc(LSeg);
-  AHeadCol := LCol - LSeg - Length(Result);
+  AHeadCol := ACaretCol - LSeg - Length(Result);
 end;
 
 { A list under a dotted head. Where the server answers whole dotted names,
@@ -2449,20 +2511,20 @@ begin
   // next list on.
   LOptions := ReadInsightFilterOptions;
   TraceList(Format('invoked (how %d) at %d:%d with "%s"', [Ord(AHowInvoked),
-    LView.Buffer.EditPosition.Row, LView.Buffer.EditPosition.Column, AStr]));
+    LView.Buffer.EditPosition.Row, CaretCharColumn(LView), AStr]));
   // THE POSITION COMES FROM THE CARET, NOT FROM THE PARAMETERS. The first
   // live bring-up (2026-08-21) showed why: with the caret after `beg` the
   // parameters carried a position whose text was NOT `beg` - the server saw
   // an empty prefix and answered all 64 keywords - and the parameters' base
   // (0- or 1-based line, char index vs column) is documented nowhere.
-  // Completion is only ever invoked at the caret, and the caret's own
-  // coordinates are already in IDE convention, so use those and log the raw
-  // parameters alongside until the convention is understood.
+  // Completion is only ever invoked at the caret, so the caret it is: its
+  // CHARACTER column (CaretCharColumn - here the parameter counts UTF-8
+  // bytes, 2026-12-12).
   LRow := LView.Buffer.EditPosition.Row;
-  LCol := LView.Buffer.EditPosition.Column;
+  LCol := CaretCharColumn(LView);
   // Read now, from the text the request is made for: the answer comes back
   // later, when the buffer may have moved on.
-  LHead := DottedHeadAtCaret(LView.Buffer.EditPosition, LHeadCol);
+  LHead := DottedHeadAtCaret(LView.Buffer.EditPosition, LCol, LHeadCol);
   Inc(FNextId);
   LId := FNextId;
   FActiveId := LId;
@@ -2511,9 +2573,10 @@ begin
   LId := FNextId;
   FActiveParamId := LId;
   LInInvoke := True;
-  // Position parameters trusted per the browse-confirmed convention
-  // (1-based line, 0-based char index).
-  LspSignatureHelp(AFileName, ALine, ACharIndex + 1,
+  // 1-based line, 0-based index - of the caret's BYTES when the IDE asks at
+  // the caret (CaretParamCharColumn).
+  LspSignatureHelp(AFileName, ALine,
+    CaretParamCharColumn(AFileName, ALine, ACharIndex),
     procedure(ASuccess: Boolean; const AHelp: TLspSignatureHelp;
       const AError: string)
     begin
@@ -2755,7 +2818,7 @@ begin
                   FActiveBrowseId := 0;
                   if AModuleName <> '' then
                     ACallBack(Self, LId, AModuleName, AHits[0].Row,
-                      AHits[0].Col - 1, False, '')
+                      AHits[0].Col, False, '')
                   else
                     ACallBack(Self, LId, '', 0, 0, True,
                       'the .dcu could not be read - see the Build tab');
@@ -2763,9 +2826,13 @@ begin
               Exit;
             end;
             FActiveBrowseId := 0;
-            // Col back to the 0-based char index the callback expects.
+            // Col AS IS: the callback's column is 1-based, whatever the
+            // parameters' is. Col - 1 put the caret one character left of
+            // every target - `  ё: TList` reached at 455,3 landed on 455,2
+            // (Alex, 2026-12-14; the line holds nothing but spaces before
+            // the name, so it was never the Cyrillic).
             ACallBack(Self, LId, AHits[0].FilePath, AHits[0].Row,
-              AHits[0].Col - 1, False, '');
+              AHits[0].Col, False, '');
           end
           else
           begin
@@ -3129,7 +3196,8 @@ begin
   Inc(FParamIndexSeq);
   LSeq := FParamIndexSeq;
   LInInvoke := True;
-  LspSignatureHelp(AFileName, ALine, ACharIndex + 1,
+  LspSignatureHelp(AFileName, ALine,
+    CaretParamCharColumn(AFileName, ALine, ACharIndex),
     procedure(ASuccess: Boolean; const AHelp: TLspSignatureHelp;
       const AError: string)
     begin

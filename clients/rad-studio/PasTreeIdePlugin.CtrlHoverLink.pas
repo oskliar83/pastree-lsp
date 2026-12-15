@@ -36,6 +36,20 @@ interface
 procedure InitializeCtrlHoverLink;
 procedure FinalizeCtrlHoverLink;
 
+/// <summary>
+/// The answer to the IDE's own question "is there a link under the pointer"
+/// (IOTACodeInsightUIOverride.EnableGotoDefinition, asked on every mouse move
+/// with Ctrl down). False = no opinion, the IDE's answer stands. An opinion
+/// is held only at or right of a non-ASCII character of the pointer's line,
+/// where the IDE tests the wrong place: it reads the pointer's CELL column as
+/// a UTF-8 byte column (coreide370, TCustomEditControl.MouseMove), so over a
+/// name right of an ideograph it found a keyword or a blank, set the I-beam
+/// on every move against this unit's hand - the pointer flickered - and over
+/// a blank it found a name and lit a link on it (Alex, 2026-12-14). AEnabled
+/// is whether this unit has a link there, so the IDE's hand and ours agree.
+/// </summary>
+function CtrlHoverLinkVerdict(out AEnabled: Boolean): Boolean;
+
 implementation
 
 {$IF CompilerVersion >= 36}
@@ -55,6 +69,7 @@ uses
   PasTreeIdePlugin.DirectiveText,
   PasTreeIdePlugin.PaintLines,
   PasTreeIdePlugin.ResultRows,
+  PasTreeIdePlugin.LspSession,   // LspLogToServer
   PasTreeIdePlugin.Settings;
 
 type
@@ -86,6 +101,11 @@ var
   // = none.
   GEditor: TWinControl;
   GRow, GFrom, GTo: Integer;
+  // The pointer's logical row and character column, 0 = not over text.
+  GMouseRow, GMouseCol: Integer;
+  // The editor whose Cursor property shows the hand now, and what it was.
+  GCursorEditor: TWinControl;
+  GSavedCursor: TCursor;
 
 function CtrlOnlyDown: Boolean;
 begin
@@ -96,7 +116,7 @@ end;
 { The unasked link under the pointer: logical row and columns, False when
   the pointer is on none. }
 function LinkAtPoint(const AEditor: TWinControl; X, Y: Integer;
-  out ARow, AFrom, ATo: Integer): Boolean;
+  out ARow, AFrom, ATo: Integer; out AMouseCol: Integer): Boolean;
 var
   LServices: INTACodeEditorServices;
   LState: INTACodeEditorState;
@@ -104,12 +124,14 @@ var
   LColumn, LVisible: Integer;
 begin
   Result := False;
+  ARow := 0;
+  AMouseCol := 0;
   if not Supports(BorlandIDEServices, INTACodeEditorServices, LServices) then
     Exit;
   LState := LServices.EditorState[AEditor];
   if not Assigned(LState) then
     Exit;
-  if not LState.PointToCharacterPos(Point(X, Y), LColumn, LVisible) then
+  if not PointToTextPos(LState, Point(X, Y), LColumn, LVisible) then
     Exit;
   // A mouse position maps correctly through LineState, folds or not
   // (PasTreeIdePlugin.PaintLines).
@@ -117,7 +139,23 @@ begin
   if not Assigned(LLine) or (LLine.LogicalLineNum < 1) then
     Exit;
   ARow := LLine.LogicalLineNum;
+  AMouseCol := LColumn;
   Result := UnaskedLinkAt(LLine.Text, LColumn, AFrom, ATo);
+end;
+
+{ Whether ALine holds a non-ASCII character at or left of column ACol. }
+function NonAsciiUpTo(const ALine: string; ACol: Integer): Boolean;
+var
+  LIdx: Integer;
+begin
+  for LIdx := 1 to Length(ALine) do
+  begin
+    if LIdx > ACol then
+      Break;
+    if Ord(ALine[LIdx]) > $7F then
+      Exit(True);
+  end;
+  Result := False;
 end;
 
 { Whether AEditor is still one of the IDE's code editors. The two editor
@@ -159,12 +197,39 @@ begin
   Result := GetCursorPos(LPos) and (WindowFromPoint(LPos) = AEditor.Handle);
 end;
 
+{ THE HAND, through the editor's own Cursor property while a link is under
+  the pointer. Setting the cursor on each move alone flickered (Alex,
+  2026-12-14): the editor answers the WM_SETCURSOR before every move with
+  the cursor its property names, the I-beam, and the hand came back only
+  after the move. }
+procedure RestoreLinkCursor;
+begin
+  if Assigned(GCursorEditor) and IsKnownEditor(GCursorEditor) and
+     (GCursorEditor.Cursor = crHandPoint) then
+    GCursorEditor.Cursor := GSavedCursor;
+  GCursorEditor := nil;
+end;
+
+procedure SetLinkCursor(const AEditor: TWinControl);
+begin
+  if AEditor = GCursorEditor then
+    Exit;
+  RestoreLinkCursor;
+  GSavedCursor := AEditor.Cursor;
+  // The IDE may have set its own hand first (CtrlHoverLinkVerdict): what is
+  // restored when the link goes is the editor's I-beam, never the hand.
+  if GSavedCursor = crHandPoint then
+    GSavedCursor := crIBeam;
+  GCursorEditor := AEditor;
+  AEditor.Cursor := crHandPoint;
+end;
+
 { Recomputes the span for the pointer's last position and repaints what
   changed. }
 procedure UpdateLink;
 var
   LEditor: TWinControl;
-  LRow, LFrom, LTo: Integer;
+  LRow, LFrom, LTo, LMouseRow, LMouseCol: Integer;
 begin
   if Assigned(GMouseEditor) and not IsKnownEditor(GMouseEditor) then
     GMouseEditor := nil;
@@ -172,20 +237,57 @@ begin
   LRow := 0;
   LFrom := 0;
   LTo := 0;
+  LMouseRow := 0;
+  LMouseCol := 0;
   // Only where the IDE does not draw one itself: PasTree selected. With
   // DelphiLSP the IDE underlines these too, and the switch off means the
   // click is not ours either.
   if Assigned(GMouseEditor) and CtrlOnlyDown and CtrlClickNavigation
      and PasTreeIsActiveInsightProvider
-     and LinkAtPoint(GMouseEditor, GMouseX, GMouseY, LRow, LFrom, LTo) then
+     and LinkAtPoint(GMouseEditor, GMouseX, GMouseY, LRow, LFrom, LTo,
+       LMouseCol) then
     LEditor := GMouseEditor;
+  if Assigned(LEditor) then
+    LMouseRow := LRow
+  else if Assigned(GMouseEditor) and CtrlOnlyDown then
+    // No link of ours, but the IDE may draw one where the pointer is not
+    // (DoPaintText): the pointer's place is still wanted.
+    LinkAtPoint(GMouseEditor, GMouseX, GMouseY, LMouseRow, LFrom, LTo,
+      LMouseCol);
+  if (LMouseRow <> GMouseRow) or (LMouseCol <> GMouseCol) then
+  begin
+    GMouseRow := LMouseRow;
+    GMouseCol := LMouseCol;
+  end;
+  if not Assigned(LEditor) then
+  begin
+    LFrom := 0;
+    LTo := 0;
+  end;
   // THE POINTER, as the IDE's own link shows it: the hand. Set on every
   // move, not only on a change - the editor answers each move's
   // WM_SETCURSOR, which comes before the move, with its I-beam again. When
   // the link goes, the editor is asked to set its own cursor back.
   if Assigned(LEditor) then
-    Winapi.Windows.SetCursor(Screen.Cursors[crHandPoint])
-  else if Assigned(GEditor) and IsKnownEditor(GEditor)
+  begin
+    SetLinkCursor(LEditor);
+    Winapi.Windows.SetCursor(Screen.Cursors[crHandPoint]);
+    // And once more after the IDE has finished with this move: over a wide
+    // character its own link test, which misreads the pointer there, sets
+    // the I-beam AFTER this event, and the two alternated on every move
+    // (Alex, 2026-12-14 - Cyrillic was not affected).
+    TThread.ForceQueue(nil,
+      procedure
+      begin
+        if Assigned(GCursorEditor) and (GCursorEditor = GEditor) and
+           CtrlOnlyDown and IsKnownEditor(GCursorEditor) and
+           GCursorEditor.HandleAllocated and PointerOver(GCursorEditor) then
+          Winapi.Windows.SetCursor(Screen.Cursors[crHandPoint]);
+      end);
+  end
+  else
+    RestoreLinkCursor;
+  if not Assigned(LEditor) and Assigned(GEditor) and IsKnownEditor(GEditor)
     and GEditor.HandleAllocated and PointerOver(GEditor) then
     GEditor.Perform(WM_SETCURSOR, GEditor.Handle,
       MakeLParam(HTCLIENT, WM_MOUSEMOVE));
@@ -202,6 +304,44 @@ begin
     Repaint(LEditor)
   else
     Repaint(GMouseEditor);
+end;
+
+function CtrlHoverLinkVerdict(out AEnabled: Boolean): Boolean;
+var
+  LServices: INTACodeEditorServices;
+  LState: INTACodeEditorState;
+  LLine: INTACodeEditorLineState;
+  LPos: TPoint;
+  LCol, LVisible, LFrom, LTo: Integer;
+  LText: string;
+begin
+  Result := False;
+  AEnabled := False;
+  if not CtrlClickNavigation then
+    Exit;   // the click is not ours: neither is the answer
+  if not Assigned(GMouseEditor) or not IsKnownEditor(GMouseEditor) or
+     not GMouseEditor.HandleAllocated or not PointerOver(GMouseEditor) then
+    Exit;
+  // The pointer as it is now, not as the last mouse event of ours left it:
+  // which of the two - that event and this question - comes first is the
+  // IDE's business.
+  if not GetCursorPos(LPos) then
+    Exit;
+  LPos := GMouseEditor.ScreenToClient(LPos);
+  if not Supports(BorlandIDEServices, INTACodeEditorServices, LServices) then
+    Exit;
+  LState := LServices.EditorState[GMouseEditor];
+  if not Assigned(LState) or
+     not PointToTextPos(LState, LPos, LCol, LVisible) then
+    Exit;
+  LLine := LState.LineState[LVisible];
+  if not Assigned(LLine) or (LLine.LogicalLineNum < 1) then
+    Exit;
+  LText := LLine.Text;
+  if not NonAsciiUpTo(LText, LCol) then
+    Exit;   // the IDE tests the right place here
+  Result := True;
+  AEnabled := UnaskedLinkAt(LText, LCol, LFrom, LTo);
 end;
 
 constructor TCtrlHoverLinkNotifier.Create;
@@ -246,6 +386,20 @@ begin
 end;
 {$IFEND}
 
+{ TWO THINGS ON ONE RUN, after the IDE painted it.
+
+  OURS: the span under the pointer, in the editor's Hot Link colour and
+  style, underlined.
+
+  THE IDE'S OWN LINK, ERASED where it cannot be trusted. Its link is the
+  token at the pointer's CELL column read as a byte column (see
+  CtrlHoverLinkVerdict), so at or right of a non-ASCII character it sits on
+  another token, or on a part of one - the digit of a name that starts with
+  an ideograph, the characters either side of a bracket (Alex, 2026-12-14;
+  with Cyrillic, a name to the left lit up as well). Any Hot Link run of the
+  pointer's row that reaches such a character is painted back as the plain
+  identifier it is; ours is then drawn where the pointer really is. A link
+  left of every non-ASCII character is the IDE's and correct, and stays. }
 procedure TCtrlHoverLinkNotifier.DoPaintText(const ARect: TRect;
   const AColNum: SmallInt; const AText: string;
   const ASyntaxCode: TOTASyntaxCode; const AHilight, ABeforeEvent: Boolean;
@@ -253,33 +407,63 @@ procedure TCtrlHoverLinkNotifier.DoPaintText(const ARect: TRect;
   const AContext: INTACodeEditorPaintContext);
 var
   LLine: INTACodeEditorLineState;
-  LFrom, LTo: Integer;
+  LRow, LFrom, LTo, LCol, LIdx: Integer;
   LCanvas: TCanvas;
   LPiece: TRect;
-  LOldColor, LColor: TColor;
-  LOldStyle: TFontStyles;
+  LOldColor, LColor, LBaseColor: TColor;
+  LOldStyle, LBaseStyle, LLinkStyle: TFontStyles;
+  LColors: TArray<TColor>;
+  LStyles: TArray<TFontStyles>;
+  LOurs, LErase: Boolean;
 begin
-  // AFTER the IDE painted the run, and only the one span.
-  if ABeforeEvent or (GEditor = nil) or (AContext = nil) or (AText = '') then
-    Exit;
-  if AContext.EditControl <> GEditor then
-    Exit;
-  LFrom := GFrom;
-  LTo := GTo;
-  if AColNum > LFrom then
-    LFrom := AColNum;
-  if AColNum + Length(AText) < LTo then
-    LTo := AColNum + Length(AText);
-  if LTo <= LFrom then
+  if ABeforeEvent or (AContext = nil) or (AText = '') then
     Exit;
   // Ctrl let go where no key event of the editor saw it: draw nothing.
   if not CtrlOnlyDown then
     Exit;
-  if PaintedRow(AContext, AColNum, AText, LLine) <> GRow then
-    Exit;
   LCanvas := AContext.Canvas;
+  LOurs := Assigned(GEditor) and (AContext.EditControl = GEditor);
+  LErase := not AHilight and (GMouseRow >= 1) and
+    (AContext.EditControl = GMouseEditor) and
+    ((ASyntaxCode = atHotLink) or (fsUnderline in LCanvas.Font.Style));
+  if not LOurs and not LErase then
+    Exit;
+  // The run's column in CHARACTERS, which GFrom/GTo are (the mouse's): right
+  // of a non-ASCII letter the IDE's own AColNum may count bytes, and the
+  // underline sat left of the name by the difference. A run the line text
+  // does not confirm is not drawn on.
+  LRow := PaintedRow(AContext, AColNum, AText, LLine, LCol);
+  if (LCol = 0) or not Assigned(LLine) then
+    Exit;
+  LErase := LErase and (LRow = GMouseRow) and
+    NonAsciiUpTo(LLine.Text, LCol + Length(AText) - 1);
+  LFrom := 0;
+  LTo := 0;
+  if LOurs and (LRow = GRow) then
+  begin
+    LFrom := GFrom;
+    LTo := GTo;
+    if LCol > LFrom then
+      LFrom := LCol;
+    if LCol + Length(AText) < LTo then
+      LTo := LCol + Length(AText);
+  end;
+  LOurs := LTo > LFrom;
+  if not LOurs and not LErase then
+    Exit;
   LOldColor := LCanvas.Font.Color;
   LOldStyle := LCanvas.Font.Style;
+  // What the run is under the link: its own font, or - the IDE's link being
+  // erased - the identifier it was before the IDE lit it.
+  LBaseColor := LOldColor;
+  LBaseStyle := LOldStyle;
+  if LErase then
+  begin
+    LBaseColor := EditorSyntaxColor(atIdentifier, LOldColor);
+    if (LBaseColor = clNone) or (LBaseColor = clDefault) then
+      LBaseColor := LOldColor;
+    LBaseStyle := EditorSyntaxStyle(atIdentifier) - [fsUnderline];
+  end;
   // The editor's own Hot Link element; a selected run keeps the selection's
   // text colour, the one readable on that background.
   if AHilight then
@@ -288,19 +472,69 @@ begin
     LColor := EditorSyntaxColor(atHotLink, LOldColor);
   if (LColor = clNone) or (LColor = clDefault) then
     LColor := LOldColor;
-  // Columns -> pixels proportionally within the run's own rect, as
-  // SemanticPaint does; the brush is the run's background.
-  LPiece := Rect(
-    ARect.Left + MulDiv(LFrom - AColNum, ARect.Width, Length(AText)),
-    ARect.Top,
-    ARect.Left + MulDiv(LTo - AColNum, ARect.Width, Length(AText)),
-    ARect.Bottom);
-  LCanvas.Font.Color := LColor;
-  LCanvas.Font.Style := LOldStyle + EditorSyntaxStyle(atHotLink)
-    + [fsUnderline];
-  LCanvas.FillRect(LPiece);
-  LCanvas.TextRect(LPiece, LPiece.Left, LPiece.Top,
-    Copy(AText, LFrom - AColNum + 1, LTo - LFrom));
+  LLinkStyle := LBaseStyle + EditorSyntaxStyle(atHotLink) + [fsUnderline];
+  // A run with a wide character is repainted whole, the type colours the
+  // colouring gave it kept (PasTreeIdePlugin.PaintLines.RepaintWideRun):
+  // a token overpainted alone left the IDE's glyph edges beside it and the
+  // underlined name a few pixels off, left or right (Alex, 2026-12-14).
+  if IsWideRun(AText) then
+  begin
+    if RecallWideRun(ARect, AText, LColors, LStyles) then
+    begin
+      if LErase then
+        // The colouring saw the IDE's link font: what it left in that font
+        // is plain text, what it coloured keeps its colour.
+        for LIdx := 0 to High(LColors) do
+          if LColors[LIdx] = LOldColor then
+          begin
+            LColors[LIdx] := LBaseColor;
+            LStyles[LIdx] := LBaseStyle;
+          end
+          else
+            LStyles[LIdx] := LStyles[LIdx] - [fsUnderline];
+    end
+    else
+    begin
+      SetLength(LColors, Length(AText));
+      SetLength(LStyles, Length(AText));
+      for LIdx := 0 to High(LColors) do
+      begin
+        LColors[LIdx] := LBaseColor;
+        LStyles[LIdx] := LBaseStyle;
+      end;
+    end;
+    if LOurs then
+      for LIdx := LFrom - LCol to LTo - LCol - 1 do
+      begin
+        LColors[LIdx] := LColor;
+        LStyles[LIdx] := LLinkStyle;
+      end;
+    RepaintWideRun(LCanvas, ARect, AText, LColors, LStyles, LOldStyle);
+    LCanvas.Font.Color := LOldColor;
+    Exit;
+  end;
+  if LErase then
+  begin
+    LCanvas.Font.Color := LBaseColor;
+    LCanvas.Font.Style := LBaseStyle;
+    LCanvas.FillRect(ARect);
+    LCanvas.TextRect(ARect, ARect.Left, ARect.Top, AText);
+  end;
+  if LOurs then
+  begin
+    // Columns -> pixels within the run's own rect, as SemanticPaint does;
+    // the brush is the run's background.
+    LPiece := Rect(
+      RunPixelX(AContext, ARect, AText, LFrom - LCol),
+      ARect.Top,
+      RunPixelX(AContext, ARect, AText, LTo - LCol),
+      ARect.Bottom);
+    LCanvas.Font.Color := LColor;
+    LCanvas.Font.Style := LLinkStyle;
+    LCanvas.FillRect(LPiece);
+    LCanvas.TextRect(LPiece, LPiece.Left, LPiece.Top,
+      Copy(AText, LFrom - LCol + 1, LTo - LFrom));
+  end;
   LCanvas.Font.Color := LOldColor;
   LCanvas.Font.Style := LOldStyle;
 end;
@@ -323,6 +557,7 @@ procedure FinalizeCtrlHoverLink;
 var
   LServices: INTACodeEditorServices;
 begin
+  RestoreLinkCursor;
   GEditor := nil;
   GMouseEditor := nil;
   if GNotifierIndex < 0 then
@@ -334,6 +569,12 @@ begin
 end;
 
 {$ELSE}
+
+function CtrlHoverLinkVerdict(out AEnabled: Boolean): Boolean;
+begin
+  AEnabled := False;
+  Result := False;
+end;
 
 procedure InitializeCtrlHoverLink;
 begin

@@ -82,7 +82,7 @@ begin
     Exit;
   LPath := LView.Buffer.FileName;
   LRow := LView.Buffer.EditPosition.Row;
-  LCol := LView.Buffer.EditPosition.Column;
+  LCol := CaretCharColumn(LView);
   // A repaint is also the code view coming back from the form designer,
   // which had the Structure pane meanwhile - the caret has not moved then.
   OutlineEditorPainted(LPath);

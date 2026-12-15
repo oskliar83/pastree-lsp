@@ -374,9 +374,6 @@ end;
   cannot have one, and the analysis says so (IsValidRenameName), which keeps
   this to the one question it can answer without knowing the target. }
 function LooksLikeName(const AName: string): Boolean;
-const
-  cFirst = ['A'..'Z', 'a'..'z', '_'];
-  cRest = ['A'..'Z', 'a'..'z', '0'..'9', '_'];
 var
   LSegment: string;
   LIdx: Integer;
@@ -388,10 +385,13 @@ begin
   begin
     if LSegment = '' then
       Exit;   // a leading, trailing or doubled dot
-    if not CharInSet(LSegment[1], cFirst) then
+    // Letters of any alphabet, as the compiler takes them: an ASCII-only
+    // check refused a rename to a Cyrillic or Chinese name outright
+    // (2026-12-15).
+    if not (LSegment[1].IsLetter or (LSegment[1] = '_')) then
       Exit;
     for LIdx := 2 to Length(LSegment) do
-      if not CharInSet(LSegment[LIdx], cRest) then
+      if not (LSegment[LIdx].IsLetterOrDigit or (LSegment[LIdx] = '_')) then
         Exit;
   end;
   Result := True;
@@ -2400,7 +2400,7 @@ begin
     end;
     LFileName := AView.Buffer.FileName;
     LRow := AView.Buffer.EditPosition.Row;
-    LCol := AView.Buffer.EditPosition.Column;
+    LCol := CaretCharColumn(AView);
 
     GPlanning := True;
     // Visible progress for the slow half: on a cold big project this

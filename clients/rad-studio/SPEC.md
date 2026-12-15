@@ -1751,6 +1751,79 @@ minimap and `IOTAEditLineTracker` - built in 0.80.0.
    screen. Absent means "a client that does not report this", which is not
    the same as "not shown", so VS Code says nothing either way.
 
+## Columns: what the IDE counts in - read 2026-12-14/15
+
+Every request to the server and every answer from it is a 1-based CHARACTER
+column (UTF-16 units of the line). The IDE counts in four other units, and
+on a line of ASCII they are all the same number, which is how each of them
+got through until a Cyrillic and then a Chinese identifier was tried. Read
+off `coreide370` (llvm-objdump over the `.jdbg` names) and checked live.
+
+| What | Unit | Proven by |
+| --- | --- | --- |
+| `IOTAEditPosition.Column`, Code Insight's caret `ACharIndex` | UTF-8 bytes of the line | `  ж` reads 5 where the character column is 4 |
+| `TOTACharPos.CharIndex`, as `IOTAEditView.CharPosToPos` reads it | UTF-8 bytes, 0-based | Complete Class on a Cyrillic class name wrote its members between the name and the `=` |
+| A message row's `GetColumnNumber` | UTF-8 bytes | a Find References row opened inside a name left of the hit |
+| `IOTAEditView.CursorPos`, `TOTAEditPos` | screen CELLS: a tab several, a CJK ideograph two | a jump to the second Chinese parameter landed in the routine's name |
+| `INTACodeEditorState.PointToCharacterPos`, `GetCharacterPosPx` | CELLS, the same for every line | `ColFromX` below |
+| A PaintText run's `AColNum` | characters, or bytes right of a non-ASCII letter | `PaintedRow` confirms either against the line text |
+| Native Error Insight marks (`TOTAError.Start.CharIndex`) | characters | a mark right of two ideographs sat under its name |
+
+`IOTAEditView.ConvertPos` does NOT convert between these: it takes the tabs
+out, or puts them in, and answers the index plus one whatever the index
+counted. Handed a byte index it gave a "screen column" three cells right of
+the name.
+
+**The helpers, and the rule: no column goes to or comes from the IDE raw.**
+`PasLsp.SourceText` has bytes <-> characters (`CharColumnToUtf8InLine`,
+`Utf8ColumnToCharInLine`), `PasTreeIdePlugin.DirectiveText` cells <->
+characters (`CellsOf`, `CellColumnToChar`, `CharCells`).
+`CaretCharColumn` (the caret), `EditCharPos` (an edit's place in the
+buffer), `MoveCaretCentred` (a jump), `PointToTextPos` (the mouse) and
+`TResultRow.GetColumnNumber` (a result row) are the five doors; a new
+feature uses one of them.
+
+**The mouse column is the nearest cell boundary, not the cell under the
+pointer.** `TCodeEditorState.PointToCharacterPos` refuses a point outside
+the editor's rect and otherwise answers `TCustomEditControl.ColFromX(X)`:
+
+    (X - code left edge + CharWidth div 2) div CharWidth + LeftColumn + 1
+
+On one-cell characters the half cell goes unnoticed; right of an ideograph
+it named the next character from the middle of the one before.
+`PointToTextPos` asks half a cell to the left - the formula without its
+rounding - and walks the cells to a character.
+
+**The IDE's own Ctrl+hover link is wrong at or right of any non-ASCII
+character.** `TCustomEditControl.MouseMove`, with Ctrl down, takes
+`ColFromX` - cells - for an editor position, reads the element there and
+the token around it, and sets `Cursor` to the hand or the I-beam on EVERY
+move. Right of an ideograph it tested a keyword or a blank: the I-beam
+against our hand on each move (the pointer flickered), and a link lit on a
+neighbouring token or on half of one. The decision passes through
+`TCodeCompletionManager.SupportGotoDef`, which asks the current manager for
+`IOTACodeInsightUIOverride.EnableGotoDefinition` - public ToolsAPI. The
+manager implements it and answers from the pointer itself
+(`CtrlHoverLinkVerdict`), only where the IDE is wrong; the IDE's hand and
+ours then agree. The link the IDE still lights there is painted back as
+plain text by `PasTreeIdePlugin.CtrlHoverLink` and ours drawn in its place.
+
+**How a run with an ideograph is drawn.** The IDE places every character of
+a run on the cell grid from the run's left edge, a wide one over two cells
+with its glyph at the left (22 px in a 24 px pair at Consolas 11). The
+run's `ARect` is one cell per CHARACTER, so it is short by a cell per
+ideograph, while the next run's `ARect.Left` follows the grid. A piece
+overpainted by the rect's proportions, or by `TextWidth`, is off by pixels
+that leave the edges of the IDE's glyphs showing. So such a run is
+repainted whole, character by character on the grid
+(`PasTreeIdePlugin.PaintLines.RepaintWideRun`), by the type colouring and
+again by the Ctrl+hover link, which is handed the colouring's colours
+(`RememberWideRun`).
+
+Not verified: the column the IDE expects back from `AsyncGotoDefinitionEx`
+(a click the IDE itself handles on a line with no non-ASCII character, whose
+target stands right of one), and `IOTACodeInsightParameterList.GetCallStartPos`.
+
 ## Project groups
 
 A `.groupproj` is several projects open at once, and the IDE switches between

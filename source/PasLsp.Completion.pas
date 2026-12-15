@@ -1106,11 +1106,15 @@ begin
   LPos := 1;
   while LPos <= Length(AText) do
   begin
-    if CharInSet(AText[LPos], ['A'..'Z', 'a'..'z', '_']) then
+    // A non-ASCII letter is a letter of the word: cut at it, the `T` ending
+    // a Cyrillic name read as the type parameter T (2026-12-15).
+    if CharInSet(AText[LPos], ['A'..'Z', 'a'..'z', '_']) or
+       (Ord(AText[LPos]) > $7F) then
     begin
       LStart := LPos;
       while (LPos <= Length(AText)) and
-            CharInSet(AText[LPos], ['A'..'Z', 'a'..'z', '_', '0'..'9']) do
+            (CharInSet(AText[LPos], ['A'..'Z', 'a'..'z', '_', '0'..'9']) or
+             (Ord(AText[LPos]) > $7F)) do
         Inc(LPos);
       LWord := Copy(AText, LStart, LPos - LStart);
       LFound := False;
@@ -1478,11 +1482,15 @@ begin
   LAngle := 0;
   while LIdx <= Length(ASig) do
   begin
-    if CharInSet(ASig[LIdx], ['A'..'Z', 'a'..'z', '_']) then
+    // Non-ASCII letters belong to the word (2026-12-15): a type named in
+    // Cyrillic had no span, and its ASCII tail one of its own.
+    if CharInSet(ASig[LIdx], ['A'..'Z', 'a'..'z', '_']) or
+       (Ord(ASig[LIdx]) > $7F) then
     begin
       LFrom := LIdx;
       while (LIdx <= Length(ASig)) and
-            CharInSet(ASig[LIdx], ['A'..'Z', 'a'..'z', '0'..'9', '_', '.']) do
+            (CharInSet(ASig[LIdx], ['A'..'Z', 'a'..'z', '0'..'9', '_', '.']) or
+             (Ord(ASig[LIdx]) > $7F)) do
         Inc(LIdx);
       LWord := Copy(ASig, LFrom, LIdx - LFrom);
       // What stands right before the word, spaces skipped.
@@ -1546,7 +1554,8 @@ begin
       // A generic's `<` follows its name with no space; `<string|array>` in
       // an intrinsic's display signature does not, and is no generic.
       if (ASig[LIdx] = '<') and (LIdx > 1) and
-         CharInSet(ASig[LIdx - 1], ['A'..'Z', 'a'..'z', '0'..'9', '_']) then
+         (CharInSet(ASig[LIdx - 1], ['A'..'Z', 'a'..'z', '0'..'9', '_']) or
+          (Ord(ASig[LIdx - 1]) > $7F)) then
         Inc(LAngle)
       else if (ASig[LIdx] = '>') and (LAngle > 0) then
         Dec(LAngle);

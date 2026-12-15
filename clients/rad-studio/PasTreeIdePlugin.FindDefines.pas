@@ -71,7 +71,7 @@ implementation
 
 uses
   System.SysUtils,
-  PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.LspSession, PasTreeIdePlugin.ResultRows,
+  PasTreeIdePlugin.IdeUI, PasTreeIdePlugin.LspSession, PasTreeIdePlugin.LspDocuments, PasTreeIdePlugin.ResultRows,
   PasTreeIdePlugin.WaitDialog, PasTreeIdePlugin.RenameToolbar,
   PasTreeIdePlugin.FindReferences;   // GetOrCreateResultTab, RemoveResultTabs
 
@@ -272,7 +272,7 @@ begin
       Exit;
     LCursorFile := AView.Buffer.FileName;
     LRow := AView.Buffer.EditPosition.Row;
-    LCol := AView.Buffer.EditPosition.Column;
+    LCol := CaretCharColumn(AView);
     ShowWaitDialog('Finding defines at cursor...');
     LspLogDetail(Format('definesAt: asking %s(%d,%d)',
       [ExtractFileName(LCursorFile), LRow, LCol]));
@@ -316,7 +316,7 @@ begin
       Exit;
     LCursorFile := AView.Buffer.FileName;
     LRow := AView.Buffer.EditPosition.Row;
-    LCol := AView.Buffer.EditPosition.Column;
+    LCol := CaretCharColumn(AView);
     ShowWaitDialog('Finding options at cursor...');
     LspLogDetail(Format('optionsAt: asking %s(%d,%d)',
       [ExtractFileName(LCursorFile), LRow, LCol]));

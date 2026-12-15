@@ -124,11 +124,9 @@ begin
   SetLength(LEnds, Length(AAnswer.Edits));
   for LIdx := 0 to High(AAnswer.Edits) do
   begin
-    LCharPos.Line := AAnswer.Edits[LIdx].Row;
-    LCharPos.CharIndex := AAnswer.Edits[LIdx].Col - 1;
+    LCharPos := EditCharPos(AView, AAnswer.Edits[LIdx].Row, AAnswer.Edits[LIdx].Col);
     LStarts[LIdx] := AView.CharPosToPos(LCharPos);
-    LCharPos.Line := AAnswer.Edits[LIdx].EndRow;
-    LCharPos.CharIndex := AAnswer.Edits[LIdx].EndCol - 1;
+    LCharPos := EditCharPos(AView, AAnswer.Edits[LIdx].EndRow, AAnswer.Edits[LIdx].EndCol);
     LEnds[LIdx] := AView.CharPosToPos(LCharPos);
     // A range that reads backwards would delete forever; drop the whole
     // answer rather than write part of it.
@@ -187,7 +185,7 @@ begin
     Exit;
   end;
   LRow := LPos.Row;
-  LCol := LPos.Column;
+  LCol := CaretCharColumn(AView);
   LFileName := AView.Buffer.FileName;
   // The snapshot this answer will describe - see the gate in the callback.
   LAtRequest := TakeBufferSnapshot(AView);

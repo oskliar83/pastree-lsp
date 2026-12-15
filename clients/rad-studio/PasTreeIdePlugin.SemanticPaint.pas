@@ -263,32 +263,49 @@ var
   LShift: TLineShift;
   LLineText: string;
   LLine: INTACodeEditorLineState;
-  LIdx, LRow, LFrom, LTo, LRunEnd, LTokFrom, LTokTo: Integer;
+  LIdx, LRow, LFrom, LTo, LRunEnd, LTokFrom, LTokTo, LCol: Integer;
   LCanvas: TCanvas;
   LOldColor, LColor, LInactiveColor: TColor;
   LOldStyle, LStyle: TFontStyles;
-  LTypes, LInactive: Boolean;
+  LTypes, LInactive, LWideRun: Boolean;
+  LRunColors: TArray<TColor>;
+  LRunStyles: TArray<TFontStyles>;
+  LRepainted: Boolean;
 
   // Repaint columns [AFrom, ATo) of the run - already intersected with it.
   procedure PaintPiece(AFrom, ATo: Integer; AColor: TColor;
     const AStyle: TFontStyles);
   var
     LPiece: TRect;
+    LPos: Integer;
   begin
+    if LWideRun then
+    begin
+      // Recorded, drawn by RepaintWideRun with the rest of the run.
+      for LPos := AFrom - LCol to ATo - LCol - 1 do
+      begin
+        LRunColors[LPos] := AColor;
+        LRunStyles[LPos] := AStyle;
+      end;
+      LRepainted := True;
+      Exit;
+    end;
     // Columns -> pixels PROPORTIONALLY within the run's own rect (the
     // squiggle's rule, PasTreeIdePlugin.ErrorPaint). The brush is what the
     // IDE painted the run's background with, current-line band included;
     // the font is the run's, only the colour and style are ours.
+    // A run holding a wide character never comes here (LWideRun above).
+    LCanvas.Font.Style := LOldStyle;
     LPiece := Rect(
-      ARect.Left + MulDiv(AFrom - AColNum, ARect.Width, Length(AText)),
+      RunPixelX(AContext, ARect, AText, AFrom - LCol),
       ARect.Top,
-      ARect.Left + MulDiv(ATo - AColNum, ARect.Width, Length(AText)),
+      RunPixelX(AContext, ARect, AText, ATo - LCol),
       ARect.Bottom);
     LCanvas.Font.Color := AColor;
     LCanvas.Font.Style := AStyle;
     LCanvas.FillRect(LPiece);
     LCanvas.TextRect(LPiece, LPiece.Left, LPiece.Top,
-      Copy(AText, AFrom - AColNum + 1, ATo - AFrom));
+      Copy(AText, AFrom - LCol + 1, ATo - AFrom));
   end;
 
 begin
@@ -322,7 +339,10 @@ begin
     Exit;
   // Not AContext.LogicalLineNum: below a folded block it names another
   // line (PasTreeIdePlugin.PaintLines).
-  LRow := PaintedRow(AContext, AColNum, AText, LLine);
+  LRow := PaintedRow(AContext, AColNum, AText, LLine, LCol);
+  // The run's column in characters - the IDE may count it in bytes.
+  if LCol = 0 then
+    LCol := AColNum;
   if LRow < 1 then
     Exit;
   // The answer describes the text it was asked about; this line may have
@@ -330,7 +350,7 @@ begin
   LShift := LineShiftFor(AContext, LRow, LLine, LBase, LLineText);
   if LShift.BaseRow = 0 then
     Exit;
-  LRunEnd := AColNum + Length(AText);
+  LRunEnd := LCol + Length(AText);
   LCanvas := AContext.Canvas;
   LOldColor := LCanvas.Font.Color;
   LOldStyle := LCanvas.Font.Style;
@@ -339,16 +359,28 @@ begin
   // identifiers bold): a style is a mark, not a replacement.
   LStyle := LOldStyle + TypeHighlightStyle;
   LInactiveColor := InactiveColorOn(LCanvas.Brush.Color);
+  LWideRun := IsWideRun(AText);
+  LRepainted := False;
+  if LWideRun then
+  begin
+    SetLength(LRunColors, Length(AText));
+    SetLength(LRunStyles, Length(AText));
+    for LIdx := 0 to High(LRunColors) do
+    begin
+      LRunColors[LIdx] := LOldColor;
+      LRunStyles[LIdx] := LOldStyle;
+    end;
+  end;
   LIdx := FirstTokenOfRow(LTokens, LShift.BaseRow);
   while (LIdx < Length(LTokens)) and (LTokens[LIdx].Row = LShift.BaseRow) do
   begin
-    // Intersect the token's columns with this run's [AColNum, LRunEnd).
+    // Intersect the token's columns with this run's [LCol, LRunEnd).
     if LInactive and (LTokens[LIdx].TokenType = ST_COMMENT) then
     begin
       if ShiftSpan(LShift, LLineText, LTokens[LIdx].ColFrom,
            LTokens[LIdx].ColTo, LTokFrom, LTokTo) then
       begin
-        LFrom := Max(LTokFrom, AColNum);
+        LFrom := Max(LTokFrom, LCol);
         LTo := Min(LTokTo, LRunEnd);
         // Unstyled: the IDE's italic comment or bold keyword is not kept.
         if LTo > LFrom then
@@ -359,12 +391,20 @@ begin
        ShiftToken(LShift, LLineText, LTokens[LIdx].ColFrom,
          LTokens[LIdx].ColTo, LTokFrom, LTokTo) then
     begin
-      LFrom := Max(LTokFrom, AColNum);
+      LFrom := Max(LTokFrom, LCol);
       LTo := Min(LTokTo, LRunEnd);
       if LTo > LFrom then
         PaintPiece(LFrom, LTo, LColor, LStyle);
     end;
     Inc(LIdx);
+  end;
+  if LWideRun then
+  begin
+    // Whole, ours over the IDE's (PaintLines.RepaintWideRun); kept for the
+    // Ctrl+hover link, which repaints the run whole after us.
+    if LRepainted then
+      RepaintWideRun(LCanvas, ARect, AText, LRunColors, LRunStyles, LOldStyle);
+    RememberWideRun(ARect, AText, LRunColors, LRunStyles);
   end;
   LCanvas.Font.Color := LOldColor;
   LCanvas.Font.Style := LOldStyle;
