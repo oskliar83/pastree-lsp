@@ -184,6 +184,12 @@ begin
       TryWriteSource(LAnsi, LText, LEnc) and
       SameBytes(LAnsi, TBytes.Create(Ord('a'), $E4, Ord('b'))),
       'a non-UTF-8 file round-trips byte for byte through read then write');
+    // A character with no byte: refused, the file as it was - not cut to its
+    // low byte.
+    Check(FitsBytes(LText) and not FitsBytes(LText + #$0416) and
+      not TryWriteSource(LAnsi, LText + #$0416, peBytes) and
+      SameBytes(LAnsi, TBytes.Create(Ord('a'), $E4, Ord('b'))),
+      'a name outside Latin-1 is not written into a non-UTF-8 file');
 
     // UTF-16 is the one encoding this pair refuses rather than transcodes.
     TFile.WriteAllBytes(LUtf16, TBytes.Create($FF, $FE, Ord('a'), 0));

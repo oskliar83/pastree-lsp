@@ -256,7 +256,11 @@ once, with one button to take it back.
   file you have open is changed in its edit buffer - an ordinary Ctrl+Z step
   in its tab - and saved through its module; a file nobody has open is read,
   edited in memory and written back in the encoding it came in (UTF-8 with or
-  without BOM, or ANSI), never loaded into the IDE. The IDE's wait dialog
+  without BOM, or ANSI), never loaded into the IDE. One rename is refused
+  there, before anything is changed: a new name with letters outside Latin-1
+  into a closed file that is not UTF-8 - its bytes are kept as they are and
+  such a letter has none (0.96.16; open the file, or save it as UTF-8). The
+  IDE's wait dialog
   shows "Renaming..." from the request onward, with the file being saved on
   its work line. The results tab says how many files were open and how many
   were written on disk.

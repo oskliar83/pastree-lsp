@@ -731,6 +731,23 @@ begin
     end;
     AFiles.Add(LKey, LFile);
   end;
+  // A disk file that is not UTF-8 is held byte for byte, and a name outside
+  // Latin-1 has no byte in it (PasLsp.SourceText.FitsBytes): refused here,
+  // before anything is changed, rather than at Save with the buffers
+  // already renamed. An OPEN file of that encoding is the IDE's to save.
+  for LEdit in APlan.Edits do
+    if AFiles.TryGetValue(LowerCase(LEdit.FilePath), LFile) and LFile.OnDisk
+       and (LFile.Encoding = peBytes) and not FitsBytes(LEdit.NewText) then
+    begin
+      OutcomeFmt('  %s: not UTF-8, and "%s" has letters its encoding ' +
+        'cannot be told to hold - refusing',
+        [ExtractFileName(LEdit.FilePath), LEdit.NewText]);
+      AError := Format('%s is not saved as UTF-8, and the new name has ' +
+        'letters that cannot be written into it.'#13#10#13#10'Open the ' +
+        'file in the IDE, or save it as UTF-8, and rename again.'#13#10 +
+        #13#10'Nothing was renamed.', [LEdit.FilePath]);
+      Exit;
+    end;
   Result := True;
 end;
 

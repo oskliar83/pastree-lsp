@@ -97,8 +97,10 @@ function FileHoldsText(const APath, AText: string): Boolean;
   harness that covers this). So those files go through a 1:1
   byte-to-codepoint mapping instead, which cannot fail in either direction
   and reproduces the file exactly. Nothing is lost by not knowing what the
-  bytes MEAN: a rename only ever replaces ASCII with ASCII, and in a
-  single-byte encoding a column is a byte either way. }
+  bytes MEAN while what is put in is ASCII, and in a single-byte encoding a
+  column is a byte either way. A name in another alphabet is where it ends:
+  a rename takes one since 0.96.14, and such a text has no bytes to be
+  written as - see FitsBytes. }
 type
   TPasSourceEncoding = (peUtf8Bom, peUtf8, peBytes);
 
@@ -122,6 +124,16 @@ function TryReadSourceForEdit(const APath: string; out AText: string;
   reaching a file nobody has open) tells the user which files it changed. }
 function TryWriteSource(const APath, AText: string;
   AEncoding: TPasSourceEncoding): Boolean;
+
+{ Whether AText can be written as peBytes: every character one byte, as
+  TryReadSourceForEdit produced them. A character above $FF was put in by
+  the caller - a rename to a Cyrillic or Chinese name - and has no byte in
+  a text whose encoding is not known: written all the same it was cut to its
+  low byte, a control character in the middle of the source (found reading
+  the code, 2026-12-15, before a file was lost to it). TryWriteSource refuses
+  such a text; a caller asks here first, to refuse before it has changed
+  anything else. }
+function FitsBytes(const AText: string): Boolean;
 
 { THE RAD STUDIO EDITOR COUNTS COLUMNS IN UTF-8 BYTES; LSP counts UTF-16 code
   units. IOTAEditPosition.Column after two spaces and one Cyrillic letter is
@@ -186,9 +198,9 @@ begin
 end;
 
 { The inverse. A codepoint above 255 cannot have come from StringOfBytes, so
-  it can only be text the caller inserted - and a rename inserts an
-  identifier, which is ASCII. Truncated rather than refused: the alternative
-  is failing a write for a character the caller could not have put there. }
+  it can only be text the caller inserted; it is cut to its low byte here,
+  which is why TryWriteSource asks FitsBytes first and never hands such a
+  text over. }
 function BytesOfString(const AText: string): TBytes;
 var
   LIdx: Integer;
@@ -196,6 +208,16 @@ begin
   SetLength(Result, Length(AText));
   for LIdx := 1 to Length(AText) do
     Result[LIdx - 1] := Byte(Ord(AText[LIdx]));
+end;
+
+function FitsBytes(const AText: string): Boolean;
+var
+  LIdx: Integer;
+begin
+  for LIdx := 1 to Length(AText) do
+    if Ord(AText[LIdx]) > $FF then
+      Exit(False);
+  Result := True;
 end;
 
 function StripLeadingBom(const AText: string): string;
@@ -336,7 +358,11 @@ begin
             Move(LBody[0], LBytes[3], Length(LBody));
         end;
       peBytes:
-        LBytes := BytesOfString(AText);
+        begin
+          if not FitsBytes(AText) then
+            Exit(False);
+          LBytes := BytesOfString(AText);
+        end;
     else
       LBytes := TEncoding.UTF8.GetBytes(AText);
     end;
