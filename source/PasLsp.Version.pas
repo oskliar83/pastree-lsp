@@ -588,13 +588,18 @@ const
   /// harness; and the parser's depth limit - an older library overflows
   /// the stack on an expression of some ten thousand terms and takes the
   /// server down with it.
+  /// 0.256.17 (2026-12-14): after `raise` a class of the edited unit is graded
+  /// by its hops to Exception, and one that is no Exception only leads - an
+  /// older library lists them all level with Exception, silently. Before it,
+  /// 0.256.16 (2026-12-12): TPasNavigator.GotoBody, which textDocument/definition
+  /// calls (an older library is a compile error there). Before it,
   /// 0.256.15 (2026-12-12): the audit's library fixes - `$IF` folded as dcc
   /// folds it, completion lists, navigation bindings, inferred types, the errors
   /// dcc gives for wrong code - which
   /// an older library answers differently without a compile error, failing
   /// the audit scenarios that hold them; and TPasCallInfo.ActiveTarget, the
   /// overload signature help shows (a compile error).
-  cMinPasTreeVersion = '0.256.15';
+  cMinPasTreeVersion = '0.256.17';
 
 /// <summary>
 /// One line naming the product version, the PasTree it was built against, and

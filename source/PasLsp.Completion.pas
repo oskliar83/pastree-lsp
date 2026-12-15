@@ -316,6 +316,34 @@ begin
   end;
 end;
 
+{ The same, refined by what the declaring symbol says (0.96.12): a type by
+  its category - until then every type was a Class, an interface, a record
+  and an enumeration included - and a routine declared in a type is a Method.
+  CompletionItemKind has no word for an alias, a set, a subrange, a pointer
+  or a builtin type; they are Struct, the choice other servers make, and no
+  class. A constructor and an operator are told apart by the caller, from the
+  routine's head word. }
+function LspKindOfSym(const ASym: TSemaSymbol): Integer;
+begin
+  case ASym.Kind of
+    skType, skBuiltinType:
+      case ASym.TypeCat of
+        tcClass, tcClassOf: Result := 7;   // Class
+        tcInterface:        Result := 8;   // Interface
+        tcEnum:             Result := 13;  // Enum
+      else
+        Result := 22;                      // Struct
+      end;
+    skRoutine:
+      if sfClassMember in ASym.Flags then
+        Result := 2                        // Method
+      else
+        Result := 3;                       // Function
+  else
+    Result := LspKindOf(ASym.Kind);
+  end;
+end;
+
 { sortText: the fit to the expected type ranks first (the right side of `:=`
   or a comparison: the left side's own type, then an assignable one), the
   bucket's ordinal next, the lower-cased name breaks ties - so clients that
@@ -2256,7 +2284,24 @@ begin
           else if LEntry.HeadWord = 'operator' then
             LEntry.Kind := 24              // Operator
           else
+          begin
             LEntry.Kind := LspKindOf(LItems[LIdx].Kind);
+            // The declaring symbol refines it: the overlay model's for Mid
+            // -1, the project's otherwise.
+            if LItems[LIdx].Sym <> NIL_SYM then
+            begin
+              if LItems[LIdx].Mid < 0 then
+                LValueModel := LModel
+              else if AProject <> nil then
+                LValueModel := AProject.Model(LItems[LIdx].Mid)
+              else
+                LValueModel := nil;
+              if (LValueModel <> nil) and (LItems[LIdx].Sym >= 0) and
+                 (LItems[LIdx].Sym <= High(LValueModel.Symbols)) then
+                LEntry.Kind :=
+                  LspKindOfSym(LValueModel.Symbols[LItems[LIdx].Sym]);
+            end;
+          end;
         end;
         // A routine's PARAMETER LIST as display text - the engine's own
         // accessors (0.6.0): the declaration span for real routines, the

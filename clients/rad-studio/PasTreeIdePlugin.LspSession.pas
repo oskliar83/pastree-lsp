@@ -5242,6 +5242,7 @@ begin
     6:  Result := 'function';   // Method - one word for all routines here
     7:  Result := 'property';
     8:  Result := 'field';
+    9, 25: Result := 'function'; // Constructor, Operator (since 0.96.12)
     10: Result := 'enum';
     11: Result := 'interface';
     12: Result := 'function';

@@ -5159,7 +5159,7 @@ var
   LResolved, LOwnHeader, LInclude: Boolean;
   LIfStart, LIfLen, LIfMid, LIfSym: Integer;
   LIfHit: TPasRefHit;
-  LSymMid, LSym, LDeclLine, LDeclCol: Integer;
+  LSymMid, LSym, LDeclLine, LDeclCol, LFromLine, LFromCol: Integer;
   LSymName, LTargetFile: string;
   LFound: Boolean;
 begin
@@ -5218,6 +5218,7 @@ begin
         function(ANav: TPasNavigator; AFileMid: Integer): Boolean
         begin
           Result := ANav.GotoImplementation(AFileMid, LDeclLine, LDeclCol,
+            LImplTarget) or ANav.GotoBody(AFileMid, LDeclLine, LDeclCol,
             LImplTarget);
         end);
       WsDone(AMsg.Method);
@@ -5365,11 +5366,24 @@ begin
       LTargetFile := FProject.ModelFile(LTarget.UnitId);
       LDeclLine := LTarget.Line;
       LDeclCol := LTarget.Col;
+      LFromLine := 0;
+      LFromCol := 0;
+      if SameFileName(LPath, LTargetFile) then
+      begin
+        LFromLine := LPasLine;
+        LFromCol := LPasCol;
+      end;
       LFound := FWS.InFile<Boolean>(LTargetFile,
         function(ANav: TPasNavigator; AFileMid: Integer): Boolean
         begin
+          // A routine with no separate declaration - a nested one, one of
+          // the implementation section alone - has its body under the very
+          // header the name resolved to: the same first statement (0.96.12;
+          // it stayed on the header, and Ctrl+Click led two kinds of routine
+          // to two kinds of place). Not from inside that routine itself.
           Result := ANav.GotoImplementation(AFileMid, LDeclLine, LDeclCol,
-            LImplTarget);
+            LImplTarget) or ANav.GotoBody(AFileMid, LDeclLine, LDeclCol,
+            LImplTarget, LFromLine, LFromCol);
         end);
       WsDone(AMsg.Method);
       if FWS.Status.Cancelled then
@@ -5495,27 +5509,44 @@ end;
 
 // LSP SymbolKind (NOT CompletionItemKind - different table) for a PasTree
 // symbol, refined by the type category where the model knows one.
-function WorkspaceSymbolKind(AKind: TSemaSymbolKind;
-  ACat: TSemaTypeCat): Integer;
+// One table for workspace/symbol and documentSymbol since 0.96.12: until
+// then this one called every type that is no interface, record or enum a
+// Class and every method a Function, and the outline's own table knew no
+// constructor or operator. SymbolKind has no word for an alias, a set, a
+// subrange or a pointer; they are Struct. 0 = no kind (a parameter, a label,
+// a generic parameter, a `uses` item).
+function LspSymbolKind(AModel: TPasSemaModel; ASymIdx: Integer): Integer;
 begin
-  case AKind of
-    skType, skBuiltinType:
-      case ACat of
-        tcInterface: Result := 11;  // Interface
-        tcRecord:    Result := 23;  // Struct
-        tcEnum:      Result := 10;  // Enum
-      else
-        Result := 5;                // Class
-      end;
-    skVar:       Result := 13;      // Variable
-    skConst:     Result := 14;      // Constant
-    skField:     Result := 8;       // Field
-    skRoutine:   Result := 12;      // Function
-    skProperty:  Result := 7;       // Property
-    skEnumValue: Result := 22;      // EnumMember
-  else
-    Result := 13;
-  end;
+  with AModel.Symbols[ASymIdx] do
+    case Kind of
+      skType, skBuiltinType:
+        case TypeCat of
+          tcClass, tcClassOf: Result := 5;   // Class
+          tcInterface:        Result := 11;  // Interface
+          tcEnum:             Result := 10;  // Enum
+          tcArray:            Result := 18;  // Array
+          tcProc:             Result := 12;  // Function (a procedural type)
+        else
+          Result := 23;                      // Struct
+        end;
+      skRoutine:
+        case AModel.RoutineHead(ASymIdx) of
+          rhConstructor: Result := 9;        // Constructor
+          rhOperator:    Result := 25;       // Operator
+        else
+          if sfClassMember in Flags then
+            Result := 6                      // Method
+          else
+            Result := 12;                    // Function
+        end;
+      skVar:       Result := 13;             // Variable
+      skConst:     Result := 14;             // Constant
+      skField:     Result := 8;              // Field
+      skProperty:  Result := 7;              // Property
+      skEnumValue: Result := 22;             // EnumMember
+    else
+      Result := 0;
+    end;
 end;
 
 { workspace/symbol - project-wide symbol search by name, the Ctrl+T /
@@ -5607,7 +5638,7 @@ begin
           LSB.Append(Format(
             '{"name":%s,"kind":%d,"containerName":%s,"location":%s}',
             [JsonQuote(Name),
-             WorkspaceSymbolKind(Kind, TypeCat),
+             LspSymbolKind(LModel, LIdx),
              JsonQuote(LFile),
              LocationJson(LHit.FilePath, LHit.Line, LHit.Col,
                Length(Name))]));
@@ -8487,35 +8518,8 @@ end;
   outline": parameters, labels, generic parameters, `uses` items and seeded
   builtins are all declarations, but none of them is what a reader scans a
   unit's structure for. A type's LSP kind comes from its category, so a class
-  gets the class icon and a record the struct one. }
-function SymbolKindOf(const ASym: TSemaSymbol): Integer;
-begin
-  case ASym.Kind of
-    skType:
-      case ASym.TypeCat of
-        tcClass: Result := 5;        // Class
-        tcInterface: Result := 11;   // Interface
-        tcRecord: Result := 23;      // Struct
-        tcEnum: Result := 10;        // Enum
-        tcArray: Result := 18;       // Array
-        tcProc: Result := 12;        // Function (a procedural type)
-      else
-        Result := 23;                // alias, subrange, set, pointer, ...
-      end;
-    skRoutine:
-      if sfClassMember in ASym.Flags then
-        Result := 6                  // Method
-      else
-        Result := 12;                // Function
-    skVar: Result := 13;             // Variable
-    skConst: Result := 14;           // Constant
-    skField: Result := 8;            // Field
-    skProperty: Result := 7;         // Property
-    skEnumValue: Result := 22;       // EnumMember
-  else
-    Result := 0;
-  end;
-end;
+  gets the class icon and a record the struct one - LspSymbolKind, the table
+  workspace/symbol answers from too. }
 
 { textDocument/documentSymbol - the unit's own outline (VS Code: Outline
   pane, Ctrl+Shift+O, breadcrumbs; the IDE plugin's Structure view maps here
@@ -10779,7 +10783,7 @@ var
         if (LSymIdx < 0) or (LSymIdx > High(LModel.Symbols)) then
           Continue;
         LSym := LModel.Symbols[LSymIdx];
-        LKind := SymbolKindOf(LSym);
+        LKind := LspSymbolKind(LModel, LSymIdx);
         if (LKind = 0) or (LSym.DeclNode = NIL_NODE) then
           Continue;
         if not FProject.NodeSite(LMid, LSym.DeclNode, LFile, LPasLine,
@@ -10869,7 +10873,7 @@ begin
 end;
 
 // The word a reader expects in front of a name, per symbol kind. Not the
-// LSP SymbolKind enum (that is SymbolKindOf above) - this is prose for a
+// LSP SymbolKind enum (that is LspSymbolKind above) - this is prose for a
 // hover card.
 function KindWord(AKind: TSemaSymbolKind): string;
 begin

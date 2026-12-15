@@ -94,8 +94,13 @@ unit PasLsp.ClassComplete;
 
   WHAT IT DOES NOT DO. Nested routines (a `forward` inside another routine's
   body) are skipped: their body must go inside that same body, which is a
-  different insertion point and a rare shape. A file with no implementation
-  section (a .dpr, a units-only interface) yields nothing, and says so.
+  different insertion point and a rare shape. A unit with no implementation
+  section yields nothing, and says so; a program or a library takes the bodies
+  of its own types ahead of its main block (ImplInsertPos). A bare property
+  whose F-field or Set-method the type already declares with another type or
+  other parameters is refused with the reason (AccessorMisfit). A body is
+  never placed inside a conditional block its declaration is not in
+  (CondStep).
 
   Everything here is a function of the TREE - no project, no I/O - because the
   whole point is to answer about the buffer the user is typing in, whose
@@ -399,6 +404,10 @@ type
     BeforeLine: Integer;
     // Just past its closing `end;`.
     AfterLine, AfterCol: Integer;
+    // The raw tokens of the main file the two points stand at: the first one
+    // of BeforeLine, and the one AfterLine/AfterCol is the end of. What the
+    // conditional blocks around a point are counted from (CondDepthAt).
+    BeforeTok, AfterTok: Integer;
   end;
 
   { An ORPHAN implementation: `procedure TFoo.Bar;` written in the
@@ -2233,14 +2242,42 @@ begin
   ALine := 0;
   ACol := 0;
   LSec := ChildOfKind(ATree, 0, nkImplementationSec);
-  if LSec = NIL_NODE then
+  if LSec <> NIL_NODE then
+  begin
+    LVisIdx := ATree.Nodes[LSec].LastToken;
+    // An empty implementation section: its span degenerates to the keyword
+    // itself, which is exactly where the first body should go.
+    if LVisIdx < ATree.Nodes[LSec].FirstToken then
+      LVisIdx := ATree.Nodes[LSec].FirstToken;
+  end
+  else if ATree.Nodes[0].Kind in [nkProgram, nkLibrary] then
+  begin
+    // A program or a library has no implementation section: the bodies of
+    // its own types sit among its declarations, so the first one goes after
+    // the last of those - ahead of the main `begin`, or of the final `end`
+    // of a library that has no block. (Refused until 2026-12-14.)
+    LSec := ChildOfKind(ATree, 0, nkBlock);
+    if LSec <> NIL_NODE then
+      LVisIdx := ATree.Nodes[LSec].FirstToken - 1
+    else
+    begin
+      // Before the final `end`: the last one the file has.
+      LVisIdx := High(ATree.Source.Visible);
+      while LVisIdx >= 0 do
+      begin
+        LVis := ATree.Source.Visible[LVisIdx];
+        if ATree.Source.Files[LVis.FileId].Tokens[LVis.TokenIndex].Kind =
+           tkEnd then
+          Break;
+        Dec(LVisIdx);
+      end;
+      Dec(LVisIdx);
+    end;
+  end
+  else
     Exit;
-  LVisIdx := ATree.Nodes[LSec].LastToken;
-  // An empty implementation section: its span degenerates to the keyword
-  // itself, which is exactly where the first body should go.
-  if LVisIdx < ATree.Nodes[LSec].FirstToken then
-    LVisIdx := ATree.Nodes[LSec].FirstToken;
-  if (LVisIdx < 0) or (LVisIdx > High(ATree.Source.Visible)) then
+  if (LVisIdx < 0) or (LVisIdx > High(ATree.Source.Visible)) or
+     (ATree.Source.Visible[LVisIdx].FileId <> 0) then
     Exit;
   LVis := ATree.Source.Visible[LVisIdx];
   ATree.Source.Files[LVis.FileId].OffsetToLineCol(
@@ -2351,12 +2388,134 @@ begin
   with ATree.Source.Files[0] do
     OffsetToLineCol(Tokens[LStart].Start, LLine, LCol);
   ASite.BeforeLine := LLine;
+  ASite.BeforeTok := LStart;
   ASite.OrderVis := LVisIdx;
   LVisIdx := PastSemicolon(ATree, ATree.Nodes[ARoutine].LastToken);
   if (LVisIdx < 0) or (LVisIdx > High(ATree.Source.Visible)) or
      (ATree.Source.Visible[LVisIdx].FileId <> 0) then
     Exit;
+  ASite.AfterTok := ATree.Source.Visible[LVisIdx].TokenIndex;
   Result := VisLineCol(ATree, LVisIdx, True, ASite.AfterLine, ASite.AfterCol);
+end;
+
+{ ---- conditional blocks around an insertion point --------------------------
+
+  A new body placed beside an existing one inherits whatever conditional
+  block that one sits in: after the body of the active branch of an $IFDEF
+  the new one was compiled under that branch alone, and the other
+  configuration had a declaration with no body - E2065 (the 2026-12-11
+  audit). So a point is taken OUT of every conditional block the declaration
+  itself is not in: forward past the closing $ENDIF, or back above the opening
+  directive. Counted by depth over the raw tokens of the main file - the dead
+  branch is in them too, which is the whole point. A declaration that is
+  itself under a conditional keeps its body under as many. }
+
+{ +1 for a directive opening a conditional block, -1 for one closing it. }
+function CondStep(const ATree: TPasTree; ARaw: Integer): Integer;
+var
+  LText, LWord: string;
+  LIdx: Integer;
+begin
+  Result := 0;
+  with ATree.Source.Files[0] do
+  begin
+    if (ARaw < 0) or (ARaw > High(Tokens)) or
+       (Tokens[ARaw].Kind <> tkDirective) then
+      Exit;
+    LText := LowerCase(Copy(Source, Tokens[ARaw].Start + 1, Tokens[ARaw].Len));
+  end;
+  LIdx := Pos('$', LText);
+  if (LIdx = 0) or (LIdx > 3) then
+    Exit;
+  LWord := '';
+  Inc(LIdx);
+  while (LIdx <= Length(LText)) and CharInSet(LText[LIdx], ['a'..'z']) do
+  begin
+    LWord := LWord + LText[LIdx];
+    Inc(LIdx);
+  end;
+  if (LWord = 'ifdef') or (LWord = 'ifndef') or (LWord = 'ifopt') or
+     (LWord = 'if') then
+    Result := 1
+  else if (LWord = 'endif') or (LWord = 'ifend') then
+    Result := -1;
+end;
+
+{ How many conditional blocks are open ahead of the raw token ARaw. }
+function CondDepthAt(const ATree: TPasTree; ARaw: Integer): Integer;
+var
+  LIdx: Integer;
+begin
+  Result := 0;
+  if ARaw > Length(ATree.Source.Files[0].Tokens) then
+    ARaw := Length(ATree.Source.Files[0].Tokens);
+  for LIdx := 0 to ARaw - 1 do
+    Inc(Result, CondStep(ATree, LIdx));
+end;
+
+{ The end of the directive that closes the ALevels-th conditional block open
+  at the raw token AFromRaw, walking forward. }
+function LeaveCondForward(const ATree: TPasTree; AFromRaw, ALevels: Integer;
+  out ALine, ACol: Integer): Boolean;
+var
+  LIdx, LNested, LStep: Integer;
+begin
+  Result := False;
+  LNested := 0;
+  for LIdx := AFromRaw + 1 to High(ATree.Source.Files[0].Tokens) do
+  begin
+    LStep := CondStep(ATree, LIdx);
+    if LStep > 0 then
+      Inc(LNested)
+    else if LStep < 0 then
+      if LNested > 0 then
+        Dec(LNested)
+      else
+      begin
+        Dec(ALevels);
+        if ALevels = 0 then
+        begin
+          with ATree.Source.Files[0] do
+            OffsetToLineCol(Tokens[LIdx].EndPos, ALine, ACol);
+          Exit(True);
+        end;
+      end;
+  end;
+end;
+
+{ The line of the directive that opens the ALevels-th conditional block
+  around the raw token AFromRaw, walking back - when that directive begins
+  its line, since the body goes at column 1 of it. }
+function LeaveCondBackward(const ATree: TPasTree; AFromRaw, ALevels: Integer;
+  out ALine: Integer): Boolean;
+var
+  LIdx, LNested, LStep, LCol: Integer;
+begin
+  Result := False;
+  LNested := 0;
+  for LIdx := AFromRaw - 1 downto 0 do
+  begin
+    LStep := CondStep(ATree, LIdx);
+    if LStep < 0 then
+      Inc(LNested)
+    else if LStep > 0 then
+      if LNested > 0 then
+        Dec(LNested)
+      else
+      begin
+        Dec(ALevels);
+        if ALevels = 0 then
+          with ATree.Source.Files[0] do
+          begin
+            if (LIdx > 0) and ((Tokens[LIdx - 1].Kind <> tkWhitespace) or
+               (LineBreaksIn(Copy(Source, Tokens[LIdx - 1].Start + 1,
+                 Tokens[LIdx - 1].Len)) = 0)) then
+              Exit;
+            OffsetToLineCol(Tokens[LIdx].Start, ALine, LCol);
+            Exit(True);
+          end;
+      end;
+  end;
 end;
 
 { ---- the caret's scope --------------------------------------------------- }
@@ -2581,7 +2740,20 @@ var
   LMembers, LGroupSites, LGroupDecls: TList<Integer>;
   LGroup, LComment: string;
   LIdx, LJdx, LK, LBest, LSite, LDeclPos, LEndLine, LEndCol: Integer;
+  LPutLine, LPutCol, LOutside: Integer;
   LBefore: Boolean;
+
+  { The conditional blocks open at the declaration ACand stands for - 0 when
+    it sits in an include file, whose blocks are not the main file's. }
+  function DeclCondDepth(const ACand: TDeclCandidate): Integer;
+  begin
+    Result := 0;
+    if (ACand.OrderTok >= 0) and
+       (ACand.OrderTok <= High(ATree.Source.Visible)) and
+       (ATree.Source.Visible[ACand.OrderTok].FileId = 0) then
+      Result := CondDepthAt(ATree,
+        ATree.Source.Visible[ACand.OrderTok].TokenIndex);
+  end;
 
   procedure Put(ALine, ACol: Integer; ABefore: Boolean;
     const ACand: TDeclCandidate; const AGroupComment: string);
@@ -2713,11 +2885,34 @@ begin
                  (ASites[LK].OrderVis > ASites[LBest].OrderVis) then
                 LBest := LK;
         end;
+        // Out of the conditional blocks the neighbour is in and the
+        // declaration is not (see CondStep's note).
         if LBefore then
-          Put(ASites[LBest].BeforeLine, 1, True, ADecls[LIdx], '')
+        begin
+          LPutLine := ASites[LBest].BeforeLine;
+          LOutside := CondDepthAt(ATree, ASites[LBest].BeforeTok) -
+            DeclCondDepth(ADecls[LIdx]);
+          if LOutside > 0 then
+            LeaveCondBackward(ATree, ASites[LBest].BeforeTok, LOutside,
+              LPutLine);
+          if LPutLine <= 0 then
+            LPutLine := ASites[LBest].BeforeLine;
+          Put(LPutLine, 1, True, ADecls[LIdx], '');
+        end
         else
-          Put(ASites[LBest].AfterLine, ASites[LBest].AfterCol, False,
-            ADecls[LIdx], '');
+        begin
+          LPutLine := ASites[LBest].AfterLine;
+          LPutCol := ASites[LBest].AfterCol;
+          LOutside := CondDepthAt(ATree, ASites[LBest].AfterTok + 1) -
+            DeclCondDepth(ADecls[LIdx]);
+          if (LOutside > 0) and not LeaveCondForward(ATree,
+             ASites[LBest].AfterTok, LOutside, LPutLine, LPutCol) then
+          begin
+            LPutLine := ASites[LBest].AfterLine;
+            LPutCol := ASites[LBest].AfterCol;
+          end;
+          Put(LPutLine, LPutCol, False, ADecls[LIdx], '');
+        end;
       end;
     end;
     // A type with no body yet: a block of its own at the section's end, in
@@ -2748,6 +2943,110 @@ begin
     LGroups.Free;
     LByPos.Free;
   end;
+end;
+
+{ Why the member AName the type ATypeNode declares ITSELF cannot back a bare
+  property of type APropType - '' when it can, and when the type has no member
+  of that name (an ancestor's is not judged). AWord is what the property needs
+  of it: 'field' (the same type), 'read' (a function over AIndexParams
+  returning the type) or 'write' (a procedure over AIndexParams and one value
+  of the type). Until 2026-12-14 the property was pointed at whatever carried
+  the name - `read FCode` over an Integer FCode for a string property is
+  E2010, `write SetTitle` over SetTitle(A, B: Integer) E2008 - and the
+  answer looked like a completed class. Types are compared as bodies are
+  matched to declarations (NormTypeText), an overloaded method fits when one
+  of its overloads does. }
+function AccessorMisfit(const ATree: TPasTree; ATypeNode: Integer;
+  const AName, AWord, APropType, AIndexParams: string;
+  AAliases: TTypeAliases): string;
+var
+  LFound, LFits: Boolean;
+  LWhy: string;
+
+  procedure Visit(ANode: Integer);
+  var
+    LChild, LSub, LLast, LFirstVis, LLastVis: Integer;
+    LSegments: TArray<string>;
+    LParams, LResult, LWant: string;
+    LHasList, LIsFunction: Boolean;
+  begin
+    LChild := ATree.Nodes[ANode].FirstChild;
+    while LChild <> NIL_NODE do
+    begin
+      case ATree.Nodes[LChild].Kind of
+        nkVarSec:
+          Visit(LChild);
+        nkVarDecl:
+          begin
+            // Names, then the type: the last child (CollectMemberNames).
+            LLast := ATree.Nodes[LChild].FirstChild;
+            while (LLast <> NIL_NODE) and
+                  (ATree.Nodes[LLast].NextSibling <> NIL_NODE) do
+              LLast := ATree.Nodes[LLast].NextSibling;
+            LSub := ATree.Nodes[LChild].FirstChild;
+            while (LSub <> NIL_NODE) and (LSub <> LLast) do
+            begin
+              if (ATree.Nodes[LSub].Kind = nkIdent) and
+                 SameText(ATree.NodeSpanText(LSub), AName) then
+              begin
+                LFound := True;
+                LResult := Flatten(ATree.NodeSpanText(LLast));
+                if AWord <> 'field' then
+                  LWhy := AName + ' is a field'
+                else if NormTypeText(LResult, AAliases) =
+                   NormTypeText(APropType, AAliases) then
+                  LFits := True
+                else
+                  LWhy := AName + ' is declared as ' + LResult;
+              end;
+              LSub := ATree.Nodes[LSub].NextSibling;
+            end;
+          end;
+        nkRoutine:
+          if RoutineName(ATree, LChild, LFirstVis, LLastVis, LSegments) and
+             (Length(LSegments) > 0) and
+             SameText(LSegments[High(LSegments)], AName) then
+          begin
+            LFound := True;
+            if AWord = 'field' then
+              LWhy := AName + ' is a method'
+            else
+            begin
+              SplitHeaderTail(HeaderTailText(ATree, LChild, LLastVis), LParams,
+                LResult, LHasList);
+              LIsFunction := SameText(RoutineWord(ATree, LChild, LFirstVis),
+                'function');
+              if AWord = 'read' then
+                LWant := AIndexParams
+              else if AIndexParams <> '' then
+                LWant := AIndexParams + '; const Value: ' + APropType
+              else
+                LWant := 'const Value: ' + APropType;
+              if (ParamsKey(ATree, LChild, AAliases) =
+                  ParamsKeyOfText(LWant, AAliases)) and
+                 (LIsFunction = (AWord = 'read')) and
+                 ((AWord <> 'read') or (NormTypeText(LResult, AAliases) =
+                   NormTypeText(APropType, AAliases))) then
+                LFits := True
+              else if AWord = 'read' then
+                LWhy := AName + ' is declared with another result or parameters'
+              else
+                LWhy := AName + ' is declared with other parameters';
+            end;
+          end;
+      end;
+      LChild := ATree.Nodes[LChild].NextSibling;
+    end;
+  end;
+
+begin
+  Result := '';
+  LFound := False;
+  LFits := False;
+  LWhy := '';
+  Visit(ATypeNode);
+  if LFound and not LFits then
+    Result := LWhy;
 end;
 
 function ClassCompleteFor(const ATree: TPasTree;
@@ -2789,7 +3088,7 @@ var
   LFreeIndent: string;
   // ---- the property-accessor pass
   LTypeName, LPropType, LIndexParams, LWord, LSpecText, LAccessorName,
-    LSetterBody, LReadField, LAllText: string;
+    LSetterBody, LReadField, LAllText, LMisfit: string;
   // A type's new members, by where they go (MemberAnchorsOf).
   LFieldText, LClassFieldText, LMethodText: string;
   LProp, LSpec, LTarget, LPropName, LSpecVis, LProbeLine, LProbeCol: Integer;
@@ -3287,7 +3586,26 @@ begin
                 (ATree.Nodes[LIdx].Kind <> nkHelperType) and
                 (LIndexParams = '') and not HasIndexSpec(ATree, LProp);
               // A name the type already has - its own or an in-unit
-              // ancestor's - is pointed at, not declared a second time.
+              // ancestor's - is pointed at, not declared a second time. One
+              // of its own that cannot back this property refuses the whole
+              // press and says which: pointed at, it is E2010 / E2008, and
+              // the user is told nothing (AccessorMisfit).
+              if LBareField then
+                LMisfit := AccessorMisfit(ATree, LIdx, 'F' + LName, 'field',
+                  LPropType, '', LAliases)
+              else
+                LMisfit := AccessorMisfit(ATree, LIdx, 'Get' + LName, 'read',
+                  LPropType, LIndexParams, LAliases);
+              if LMisfit = '' then
+                LMisfit := AccessorMisfit(ATree, LIdx, 'Set' + LName, 'write',
+                  LPropType, LIndexParams, LAliases);
+              if LMisfit <> '' then
+              begin
+                Result.Provider := 'pastree/classComplete: ' + LMisfit +
+                  ' - property ' + LPropDisplay + ': ' + LPropType +
+                  ' cannot use it';
+                Exit;
+              end;
               if LBareField then
               begin
                 LAccessorName := 'F' + LName;

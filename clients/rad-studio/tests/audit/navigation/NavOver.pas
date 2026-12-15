@@ -67,7 +67,7 @@ procedure {@d_implfwd}ImplForward(A: Integer); forward;
 
 procedure {@d_noforward}NoForward;
 begin
-  if Bare = 0 then
+  {@b_noforward}if Bare = 0 then
     {@u_implfwd.call}ImplForward(1);
 end;
 

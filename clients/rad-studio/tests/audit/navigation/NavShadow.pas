@@ -57,7 +57,7 @@ var
 
 begin
   {@u_lvalue.bare}Value := 4;
-  Result := Nested * 10 + {@u_fcount.inlocal}Count;
+  Result := {@x_nested_call}Nested * 10 + {@u_fcount.inlocal}Count;
 end;
 
 function TShadow.UseWith: Integer;

@@ -1184,11 +1184,13 @@ begin
   if (I < 0) or (I > High(FVisible)) then
     Exit(vsfUnknown);
   case FAll[FVisible[I]].Kind of
-    3:  Result := vsfFunction;    // Function
+    2, 3: Result := vsfFunction;  // Method, Function
     5:  Result := vsfVariable;    // Field
     6:  Result := vsfLocalVar;    // Variable
-    7:  Result := vsfType;        // Class
-    8:  Result := vsfInterface;   // Interface
+    // Class, Enum, Struct: one colour, as when the server called every type
+    // a Class (until 0.96.12). An interface was a Class then too and stays
+    // with them here - vsfInterface is left for a decision of its own.
+    7, 8, 13, 22: Result := vsfType;
     9:  Result := vsfUnit;        // Module
     10: Result := vsfProperty;    // Property
     14: Result := vsfReservedWord;
@@ -1348,7 +1350,7 @@ begin
     2, 3:   Result := 'function';    // Method, Function
     4:      Result := 'constructor';
     5, 6:   Result := 'var';         // Field, Variable
-    7, 8:   Result := 'type';        // Class, Interface
+    7, 8, 13, 22: Result := 'type';  // Class, Interface, Enum, Struct
     9:      Result := 'unit';        // Module
     10:     Result := 'property';
     14:     Result := 'keyword';
