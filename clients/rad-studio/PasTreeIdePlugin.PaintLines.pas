@@ -270,7 +270,14 @@ begin
   if not IsWideRun(LText) then
     Exit;
   LCell := AColumn;
+  // CharWidth arrived with 23.0 (INTACodeEditorState290). 22.0 is asked for
+  // the pixel distance between two neighbouring cells instead.
+{$IF Declared(INTACodeEditorState290)}
   LHalf := AState.CharWidth div 2;
+{$ELSE}
+  LHalf := (AState.GetCharacterPosPx(AColumn + 1, AVisibleLine).Left -
+    AState.GetCharacterPosPx(AColumn, AVisibleLine).Left) div 2;
+{$IFEND}
   if (LHalf > 0) and
      AState.PointToCharacterPos(Point(APoint.X - LHalf, APoint.Y), LCol, LVis)
      and (LVis = AVisibleLine) then
