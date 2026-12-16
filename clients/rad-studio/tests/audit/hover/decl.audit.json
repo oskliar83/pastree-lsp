@@ -57,7 +57,7 @@
   { "id": "const.hi", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "c_hi", "view": "hover", "has": [  "(18, $12)" ] },
   { "id": "const.succ", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "c_succ", "view": "hover", "has": [  "lvMid" ], "xfail": "no value: `Succ(lvLow)` alone (Ord = 1, lvMid)" },
   { "id": "const.setexpr", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "c_setexpr", "view": "hover", "has": [  "[lvMid, lvHigh]" ], "xfail": "no value: the expression alone (dcc: lvMid and lvHigh are in it, lvLow is not)" },
-  { "id": "const.typedarr", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "c_typedarr", "view": "hover", "has": [  "code=const CTypedArr: array[0..2] of Byte" ], "xfail": "code is `const CTypedArr = (1, 2, 3)`: the type of a typed array constant is dropped" },
+  { "id": "const.typedarr", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "c_typedarr", "view": "hover", "has": [  "code=const CTypedArr: array[0..2] of Byte" ] },
   { "id": "const.use", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "m_const", "view": "hover", "has": [  "(21, $15)",  "line=${line:c_expr}\n" ] },
   { "id": "const.use.qualified", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "m_unitq_c", "view": "hover", "has": [  "code=const CInt = 10",  "line=${line:c_int}\n" ] },
   { "id": "const.use.resourcestring", "method": "textDocument/hover", "file": "HvDecl.pas", "at": "m_res", "view": "hover", "has": [  "SResText = 'resource text'",  "line=${line:c_res}\n" ] },

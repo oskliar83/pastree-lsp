@@ -588,6 +588,10 @@ const
   /// harness; and the parser's depth limit - an older library overflows
   /// the stack on an expression of some ten thousand terms and takes the
   /// server down with it.
+  /// 0.256.23 (2026-12-16): a typed constant whose type is written in place
+  /// (`const C: array[0..2] of Byte = (1, 2, 3)`) keeps that type - an older
+  /// library drops it and the hover shows the constant untyped, silently,
+  /// failing the audit scenario that holds it. Before it,
   /// 0.256.17 (2026-12-14): after `raise` a class of the edited unit is graded
   /// by its hops to Exception, and one that is no Exception only leads - an
   /// older library lists them all level with Exception, silently. Before it,
@@ -599,7 +603,7 @@ const
   /// an older library answers differently without a compile error, failing
   /// the audit scenarios that hold them; and TPasCallInfo.ActiveTarget, the
   /// overload signature help shows (a compile error).
-  cMinPasTreeVersion = '0.256.17';
+  cMinPasTreeVersion = '0.256.23';
 
 /// <summary>
 /// One line naming the product version, the PasTree it was built against, and
