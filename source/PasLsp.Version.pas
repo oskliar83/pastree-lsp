@@ -588,6 +588,12 @@ const
   /// harness; and the parser's depth limit - an older library overflows
   /// the stack on an expression of some ten thousand terms and takes the
   /// server down with it.
+  /// 0.256.47 (2026-12-20): the diagnostics the server publishes are the
+  /// library's, and the libraries before it say other rows for the same
+  /// source, silently - false ones on valid code among them (E2010 for a
+  /// bare `Self` in a class that declares a member named Self, E2029 for
+  /// `(var X := 1)` as an operand) - and 0.256.44 to 0.256.46 read one past
+  /// the symbols in a method that assigns Self. Before it,
   /// 0.256.29 (2026-12-17): XTypeText gives a type's declared name - the
   /// libraries 0.256.26 to 0.256.28 spell WideChar the way dcc prints it in a
   /// message, `Char`, so the hover of `var N := UpCase(Ch)` loses its inferred
@@ -607,7 +613,7 @@ const
   /// an older library answers differently without a compile error, failing
   /// the audit scenarios that hold them; and TPasCallInfo.ActiveTarget, the
   /// overload signature help shows (a compile error).
-  cMinPasTreeVersion = '0.256.29';
+  cMinPasTreeVersion = '0.256.47';
 
 /// <summary>
 /// One line naming the product version, the PasTree it was built against, and
