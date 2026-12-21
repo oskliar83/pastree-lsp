@@ -472,6 +472,32 @@ provider contract cuts both ways and is accepted: selecting DelphiLSP gives
 native navigation everywhere, PasTree gives ours everywhere - one combobox,
 the whole insight family.
 
+## Declaration rows (0.97.0, PasTree 0.257.0)
+
+At a member start of a class body, and after a typed `procedure ` /
+`function ` / `constructor ` / `destructor ` (with `class` in front or
+without), PasTree lists the methods the class can still override and the
+ones it owes the interfaces it lists (`TPasComplItem.Decl`, `InsertText` -
+the rules are in PasTree's `docs/editor-features.md`, section 17). On the
+wire such a row is:
+
+- `label` - the declaration from the method's NAME on (`Notify(const Item:
+  Integer); override;`), so a client that filters by the typed prefix
+  filters by the name, and two overloads are two rows;
+- `textEdit.newText` - what is inserted in place of the replace span: the
+  label after a typed head word, the label with `procedure ` / `class
+  function ` in front at a member start. The only rows whose `newText` is
+  not their `label`;
+- `data.decl` - 1 an override, 2 an interface method to implement;
+  `data.head` - the head word, for the RAD list's class column;
+- no `detail`, no `hasParams` (no `()` on accept), bucket 10 in `sortText`:
+  after the position's keywords.
+
+The RAD client keeps `newText` when it differs from the label and inserts it
+on accept (`TPasCodeInsightManager.Done`); VS Code applies the textEdit as
+it is. NOT verified in either IDE yet (2026-12-21): the server's answer was
+checked over stdio, the package only compiled.
+
 ## Deferred polish (TODO)
 
 **Rich row coloring in the RAD viewer** - **delivered 2026-08-22**, one day

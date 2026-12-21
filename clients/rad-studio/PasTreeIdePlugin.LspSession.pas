@@ -228,6 +228,11 @@ type
     // returning HTML (ToolsAPI.pas:8506), and so is the manager's
     // GetHelpInsightHtml (8864).
     DocHtml: string;
+    // What accepting the row inserts when that is not its label: a
+    // declaration row (data.decl - a method to override or to implement)
+    // lists from the method's name on and inserts `procedure ` in front of
+    // it where the head word is not typed yet. '' for every other row.
+    NewText: string;
     Row: Integer;
     ColFrom: Integer;
     ColTo: Integer;
@@ -3792,6 +3797,9 @@ begin
     if not LObj.TryGetValue<string>('documentation.value', LItem.Doc) then
       LItem.Doc := LObj.GetValue<string>('documentation', '');
     LItem.DocHtml := LObj.GetValue<string>('data.docHtml', '');
+    LItem.NewText := LObj.GetValue<string>('textEdit.newText', '');
+    if LItem.NewText = LItem.ItemLabel then
+      LItem.NewText := '';
     LItem.TypeSpans := nil;
     if LObj.TryGetValue<TJSONObject>('data', LData) then
       LItem.TypeSpans := ReadIntArray(LData, 'typeSpans');

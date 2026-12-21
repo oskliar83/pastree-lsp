@@ -78,6 +78,16 @@ type
       at every use. The item goes out with CompletionItemTag.Deprecated
       (`tags: [1]`), which a client draws struck through. }
     Deprecated: Boolean;
+    { A DECLARATION row - a method the class at the caret can still override
+      (1) or owes a listed interface (2); 0 for every other row. Such a row's
+      ItemLabel is the declaration from the method's NAME on
+      (`Notify(const Item: Integer); override;`), so a client that filters
+      by the typed prefix filters by the name, and NewText is what is
+      inserted in place of the replace span: the same text after a typed
+      head word, with `procedure ` / `class function ` in front of it at a
+      member start. '' for every other row, whose label is its text. }
+    Decl: Integer;
+    NewText: string;
   end;
 
   TLspSignatureItem = record
@@ -2178,6 +2188,37 @@ begin
   end;
 end;
 
+{ A declaration row's text from the method's name on, and the head word in
+  front of it when the text carries one: `class procedure Reg(X: Integer);
+  override;` answers `Reg(X: Integer); override;` and 'class procedure'.
+  The engine writes the head only at a member start; after a typed head word
+  the text starts at the name and AHead is ''. }
+function DeclRowLabel(const AText: string; out AHead: string): string;
+const
+  cHeads: array[0..3] of string =
+    ('procedure ', 'function ', 'constructor ', 'destructor ');
+var
+  LIdx: Integer;
+begin
+  AHead := '';
+  Result := AText;
+  if StartsText('class ', Result) then
+  begin
+    AHead := 'class ';
+    Delete(Result, 1, 6);
+  end;
+  for LIdx := Low(cHeads) to High(cHeads) do
+    if StartsText(cHeads[LIdx], Result) then
+    begin
+      AHead := AHead + Trim(cHeads[LIdx]);
+      Delete(Result, 1, Length(cHeads[LIdx]));
+      Exit;
+    end;
+  // No head word: a leading `class ` was the text's own, not a prefix.
+  AHead := '';
+  Result := AText;
+end;
+
 function TLspCompletionEngine.CompleteAt(const AFileName, AText: string;
   APasLine, APasCol: Integer; AProject: TPasSemaProject;
   AProjectMid: Integer): TLspCompletionAnswer;
@@ -2271,6 +2312,28 @@ begin
       begin
         LEntry := Default(TLspCompletionEntry);
         LEntry.ItemLabel := LItems[LIdx].Name;
+        // A declaration row is its text and nothing else: no declared-type
+        // detail (the label is the whole header), no auto-parenthesis, no
+        // overload count - each overload is its own row.
+        if LItems[LIdx].Decl <> cdNone then
+        begin
+          LEntry.Decl := Ord(LItems[LIdx].Decl);
+          LEntry.NewText := LItems[LIdx].InsertText;
+          LEntry.ItemLabel := DeclRowLabel(LItems[LIdx].InsertText,
+            LEntry.HeadWord);
+          if LEntry.HeadWord = '' then
+            LEntry.HeadWord := LCompletion.ItemHeadWord(LItems[LIdx]);
+          if LEntry.HeadWord = 'constructor' then
+            LEntry.Kind := 4               // Constructor
+          else
+            LEntry.Kind := 2;              // Method
+          LEntry.Doc := LCompletion.ItemDocComment(LItems[LIdx]);
+          LEntry.SortText := BucketSort(LItems[LIdx].Match, LItems[LIdx].Conv,
+            LItems[LIdx].Bucket, LItems[LIdx].Name);
+          LEntry.Match := Ord(LItems[LIdx].Match);
+          Result.Items[LIdx] := LEntry;
+          Continue;
+        end;
         // The routine's real head word both refines the LSP kind and rides
         // to the RAD viewer's class column verbatim.
         if LItems[LIdx].Kind = skRoutine then

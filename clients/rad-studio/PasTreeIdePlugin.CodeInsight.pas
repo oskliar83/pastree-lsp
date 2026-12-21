@@ -2344,6 +2344,12 @@ begin
   LSelected := LViewer.GetSelectedString;
   if LSelected = '' then
     Exit;
+  // A declaration row lists from the method's name on and inserts its whole
+  // text - the head word too, where it is not typed yet.
+  if Assigned(FShownObj) and
+     FShownObj.TryGetSelected(LViewer.GetManagerSelectedIndex(Self),
+       LSelected, LItem) and (LItem.NewText <> '') then
+    LSelected := LItem.NewText;
   LView := CurrentView;
   // INSERT OR OVERWRITE, as the viewer says the user accepted (Tools >
   // Options: Enter and Tab each have a mode). Overwrite is the IDE's own

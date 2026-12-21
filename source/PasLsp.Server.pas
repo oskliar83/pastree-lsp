@@ -5718,6 +5718,13 @@ begin
       Result := Result + ',';
     Result := Result + '"hasParams":true';
   end;
+  // A declaration row: 1 an override, 2 an interface method to implement.
+  if AItem.Decl <> 0 then
+  begin
+    if Result <> '' then
+      Result := Result + ',';
+    Result := Result + '"decl":' + IntToStr(AItem.Decl);
+  end;
   // The fit to the expected type (0 exact, 1 assignable, 2 leads to it), for
   // the RAD list's sort; absent for everything else (3: proven wrong), which
   // is every item where nothing is expected.
@@ -5761,7 +5768,7 @@ end;
 
 function TLspServer.HandleCompletion(const AMsg: TLspIncoming): string;
 var
-  LPath, LText, LRangeJson, LQuotedLabel: string;
+  LPath, LText, LRangeJson, LQuotedLabel, LQuotedText: string;
   LLine, LChar, LPasLine, LPasCol, LIdx, LMid: Integer;
   LDoc: TLspDocument;
   LAnswer: TLspCompletionAnswer;
@@ -5837,6 +5844,12 @@ begin
       if LIdx > 0 then
         LSB.Append(',');
       LQuotedLabel := JsonQuote(LAnswer.Items[LIdx].ItemLabel);
+      // A declaration row inserts more than its label says when the head
+      // word is not typed yet; every other row inserts its label.
+      if LAnswer.Items[LIdx].NewText <> '' then
+        LQuotedText := JsonQuote(LAnswer.Items[LIdx].NewText)
+      else
+        LQuotedText := LQuotedLabel;
       // Always textEdit, never bare insertText: the replace span is the
       // provider's to declare, and it survives a cursor that moved while the
       // answer was in flight (COMPLETION.md). The routine head word rides
@@ -5850,7 +5863,7 @@ begin
          JsonQuote(LAnswer.Items[LIdx].Detail),
          IfThen(LAnswer.Items[LIdx].Deprecated, '"tags":[1],', ''),
          JsonQuote(LAnswer.Items[LIdx].SortText),
-         LRangeJson, LQuotedLabel,
+         LRangeJson, LQuotedText,
          CompletionDocJson(LAnswer.Items[LIdx]),
          CompletionDataJson(LAnswer.Items[LIdx])]));
     end;

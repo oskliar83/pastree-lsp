@@ -588,6 +588,10 @@ const
   /// harness; and the parser's depth limit - an older library overflows
   /// the stack on an expression of some ten thousand terms and takes the
   /// server down with it.
+  /// 0.257.0 (2026-12-21): the completion list's declaration rows - the
+  /// methods a class can still override and the ones it owes its interfaces
+  /// (TPasComplItem.Decl / InsertText; an older library is a compile error
+  /// there). Before it,
   /// 0.256.47 (2026-12-20): the diagnostics the server publishes are the
   /// library's, and the libraries before it say other rows for the same
   /// source, silently - false ones on valid code among them (E2010 for a
@@ -613,7 +617,7 @@ const
   /// an older library answers differently without a compile error, failing
   /// the audit scenarios that hold them; and TPasCallInfo.ActiveTarget, the
   /// overload signature help shows (a compile error).
-  cMinPasTreeVersion = '0.256.47';
+  cMinPasTreeVersion = '0.257.0';
 
 /// <summary>
 /// One line naming the product version, the PasTree it was built against, and
