@@ -11175,9 +11175,11 @@ begin
       LEnumCount := EnumValueCount(FProject, LTMid, LSymIdx);
     // An overloaded routine: how many MORE overloads its name has - the card
     // shows the one this line binds, and the count says it is one of several
-    // (Alex, 2026-11-30).
+    // (Alex, 2026-11-30). Counted from the unit the cursor stands in: its
+    // helpers and `uses` decide the set a call here chooses from, and a
+    // private overload of another unit is none of it (PasTree 0.257.5).
     if FProject.Model(LTMid).Symbols[LSymIdx].Kind = skRoutine then
-      LOverloads := Max(0, FNav.OverloadCount(LTMid, LSymIdx) - 1);
+      LOverloads := Max(0, FNav.OverloadCount(LTMid, LSymIdx, LMid) - 1);
     if FNav.DeclHit(LTMid, LSymIdx, LHit) then
     begin
       LCode := Trim(LHit.Snippet);
