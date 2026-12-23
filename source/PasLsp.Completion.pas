@@ -2237,6 +2237,7 @@ var
   LValueTypes: TArray<string>;
   LValueModel: TPasSemaModel;
   LMark: string;
+  LDeclBucket: TPasComplBucket;
 begin
   Result := Default(TLspCompletionAnswer);
   Result.ReplaceColFrom := APasCol;
@@ -2328,8 +2329,24 @@ begin
           else
             LEntry.Kind := 2;              // Method
           LEntry.Doc := LCompletion.ItemDocComment(LItems[LIdx]);
+          // The type names in the label after the method's name, for the RAD
+          // list to paint the header as it paints a member's detail.
+          if StartsText(LItems[LIdx].Name, LEntry.ItemLabel) then
+            LEntry.TypeSpans := DetailTypeSpans(LItems[LIdx].Name,
+              Copy(LEntry.ItemLabel, Length(LItems[LIdx].Name) + 1, MaxInt),
+              skRoutine);
+          // Ahead of the position's keywords (Alex, 2026-12-22: at a member
+          // start the methods are what the list is asked for), the methods
+          // the class owes an interface before the ones it may override. The
+          // library's own bucket, cbDeclare, is its last; the digits here
+          // are cbLocal's and cbStructMember's, which no other row of such a
+          // list carries.
+          if LItems[LIdx].Decl = cdImplement then
+            LDeclBucket := cbLocal
+          else
+            LDeclBucket := cbStructMember;
           LEntry.SortText := BucketSort(LItems[LIdx].Match, LItems[LIdx].Conv,
-            LItems[LIdx].Bucket, LItems[LIdx].Name);
+            LDeclBucket, LItems[LIdx].Name);
           LEntry.Match := Ord(LItems[LIdx].Match);
           Result.Items[LIdx] := LEntry;
           Continue;

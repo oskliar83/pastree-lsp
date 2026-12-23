@@ -233,6 +233,11 @@ type
     // lists from the method's name on and inserts `procedure ` in front of
     // it where the head word is not typed yet. '' for every other row.
     NewText: string;
+    // A declaration row (data.decl): 1 an override, 2 an interface method to
+    // implement, 0 any other row. Its label is the whole header from the
+    // method's name on, and its TypeSpans are over the label AFTER that
+    // name - the list paints the name as a name and the rest as a detail.
+    Decl: Integer;
     Row: Integer;
     ColFrom: Integer;
     ColTo: Integer;
@@ -3800,6 +3805,7 @@ begin
     LItem.NewText := LObj.GetValue<string>('textEdit.newText', '');
     if LItem.NewText = LItem.ItemLabel then
       LItem.NewText := '';
+    LItem.Decl := LObj.GetValue<Integer>('data.decl', 0);
     LItem.TypeSpans := nil;
     if LObj.TryGetValue<TJSONObject>('data', LData) then
       LItem.TypeSpans := ReadIntArray(LData, 'typeSpans');

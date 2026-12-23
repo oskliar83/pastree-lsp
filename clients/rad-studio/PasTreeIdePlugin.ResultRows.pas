@@ -183,11 +183,15 @@ procedure PaintSyntaxText(ACanvas: TCanvas; var AX: Integer; AY: Integer;
 /// row); the styles still follow the palette and the type spans - unless
 /// AColorsOnly, where every run is regular weight and only its colour
 /// follows them (the Code Completion list, where bold is the name's alone).
+/// AHeadingTail: AText is a routine heading from past its name on,
+/// `(X: Integer); override;` - its directives are painted as a whole
+/// heading's are (PromoteDirectives), though the line holds no routine word.
 /// </summary>
 procedure PaintSyntaxTextTyped(ACanvas: TCanvas; var AX: Integer; AY: Integer;
   const AText: string; ADefault: TColor; const ATypeSpans: TArray<Integer>;
   ATypeColor: TColor; ATypeStyle: TFontStyles; ADoDraw: Boolean;
-  AForceColor: TColor = clNone; AColorsOnly: Boolean = False);
+  AForceColor: TColor = clNone; AColorsOnly: Boolean = False;
+  AHeadingTail: Boolean = False);
 
 /// <summary>
 /// The editor's "Marked block" colours (Tools > Options > Editor > Colors) -
@@ -274,9 +278,10 @@ begin
 end;
 
 procedure PromoteDirectives(const AText: string;
-  var ARuns: TArray<TTokenRun>); forward;
+  var ARuns: TArray<TTokenRun>; AHeadingTail: Boolean); forward;
 
-function TokenizeLine(const AText: string): TArray<TTokenRun>;
+function TokenizeLine(const AText: string;
+  AHeadingTail: Boolean = False): TArray<TTokenRun>;
 var
   LRuns: TArray<TTokenRun>;
   LCount: Integer;
@@ -479,7 +484,7 @@ begin
     end;
   end;
   SetLength(LRuns, LCount);
-  PromoteDirectives(AText, LRuns);
+  PromoteDirectives(AText, LRuns, AHeadingTail);
   Result := LRuns;
 end;
 
@@ -504,8 +509,14 @@ end;
 
   Anything else that spells a directive - a field named Name, a method
   called Index, a variable Default - keeps the identifier color, which was
-  the reason the flat list (cReservedWords) leaves directives out. }
-procedure PromoteDirectives(const AText: string; var ARuns: TArray<TTokenRun>);
+  the reason the flat list (cReservedWords) leaves directives out.
+
+  AHeadingTail: the line IS a routine heading from past its name on - a
+  declaration row of the Code Completion list, `(X: Integer); override;` or
+  `; override;` - so the routine word stands before its first run. Without
+  it no directive of such a row was painted (Alex, 2026-12-23). }
+procedure PromoteDirectives(const AText: string; var ARuns: TArray<TTokenRun>;
+  AHeadingTail: Boolean);
 const
   cStructModifiers: array [0 .. 3] of string = ('abstract', 'sealed',
     'helper', 'operator');
@@ -581,6 +592,30 @@ var
       end;
   end;
 
+  // The run ASig holds the `;` that ends the heading: one at bracket depth
+  // 0, the depth followed character by character through the run. Symbol
+  // runs merge, so the `;` after a parameter list is the second character
+  // of a `);` run, at depth 1 when the run starts - asked of the run as a
+  // whole, no heading WITH parameters had its directives painted
+  // (Alex, 2026-12-23: `Dispatch(var Message); override;`).
+  function EndsHeading(ASig: Integer; var ADepth: Integer): Boolean;
+  var
+    P: Integer;
+  begin
+    Result := False;
+    if ARuns[LSig[ASig]].Code <> atSymbol then
+      Exit;
+    for P := ARuns[LSig[ASig]].Start to
+             ARuns[LSig[ASig]].Start + ARuns[LSig[ASig]].Len - 1 do
+      case AText[P] of
+        '(', '[': Inc(ADepth);
+        ')', ']': Dec(ADepth);
+        ';':
+          if ADepth = 0 then
+            Exit(True);
+      end;
+  end;
+
   procedure Promote(ASig: Integer);
   begin
     ARuns[LSig[ASig]].Code := atReservedWord;
@@ -618,8 +653,8 @@ begin
     Promote(1);
   end;
 
-  LHasRoutine := LineHas(['procedure', 'function', 'constructor',
-    'destructor']);
+  LHasRoutine := AHeadingTail or LineHas(['procedure', 'function',
+    'constructor', 'destructor']);
   LHasProperty := LineHas(['property']);
 
   for I := 0 to LCount - 1 do
@@ -669,11 +704,11 @@ begin
       Inc(J);
     LDepth := 0;
     K := J + 1;
-    while (K < LCount) and not ((LDepth = 0) and EndsWith(K, ';')) do
-    begin
-      Inc(LDepth, DepthDelta(K));
+    // The routine word is before the line: the heading starts at run 0.
+    if AHeadingTail then
+      K := 0;
+    while (K < LCount) and not EndsHeading(K, LDepth) do
       Inc(K);
-    end;
     // K is the `;` run (or past the end); the tail runs from K + 1 to the
     // first reserved word that is not a directive in its own right.
     for I := K + 1 to LCount - 1 do
@@ -900,7 +935,7 @@ end;
 procedure PaintSyntaxTextTyped(ACanvas: TCanvas; var AX: Integer; AY: Integer;
   const AText: string; ADefault: TColor; const ATypeSpans: TArray<Integer>;
   ATypeColor: TColor; ATypeStyle: TFontStyles; ADoDraw: Boolean;
-  AForceColor: TColor; AColorsOnly: Boolean);
+  AForceColor: TColor; AColorsOnly: Boolean; AHeadingTail: Boolean);
 var
   LOptions: INTACodeEditorOptions;
   LHavePalette: Boolean;
@@ -912,7 +947,7 @@ begin
   if AText = '' then
     Exit;
   LHavePalette := TryEditorOptions(LOptions);
-  for LRun in TokenizeLine(AText) do
+  for LRun in TokenizeLine(AText, AHeadingTail) do
   begin
     if LHavePalette then
       PaletteEntry(LOptions, LRun.Code, LColor, LStyle)

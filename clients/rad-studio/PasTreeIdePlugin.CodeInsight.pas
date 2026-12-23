@@ -897,6 +897,9 @@ type
     property Options: TInsightFilterOptions read FOptions;
     { The type names in the visible row I's detail - DrawLine paints them. }
     function TypeSpansOf(I: Integer): TArray<Integer>;
+    { How much of the visible row I's text is its name: the method's name
+      at the head of a declaration row, 0 for a row that is all name. }
+    function DeclNameLenOf(I: Integer): Integer;
     constructor Create(const AItems: TArray<TLspCompletionItem>;
       const AOptions: TInsightFilterOptions);
     { IOTACodeInsightSymbolList }
@@ -927,6 +930,37 @@ type
     { IOTACodeInsightSymbolList80 }
     function GetSymbolDocumentation(I: Integer): string;
   end;
+
+{ A declaration row's label is a whole header, `SetParent(AParent:
+  TWinControl); override;` - the length of the method's name at its head, 0
+  for any other row. The name is what such a row is filtered by and painted
+  bold; the rest is painted as a member's detail is. Until 0.97.2 the whole
+  label was the name: bold and uncoloured, and a typed `over` matched the
+  `override` of every row. }
+function DeclNameLen(const AItem: TLspCompletionItem): Integer;
+begin
+  Result := 0;
+  if AItem.Decl = 0 then
+    Exit;
+  while (Result < Length(AItem.ItemLabel)) and
+        (AItem.ItemLabel[Result + 1].IsLetterOrDigit or
+         (AItem.ItemLabel[Result + 1] = '_')) do
+    Inc(Result);
+  // Nothing after the name, or no name: an ordinary row.
+  if Result = Length(AItem.ItemLabel) then
+    Result := 0;
+end;
+
+function DeclName(const AItem: TLspCompletionItem): string;
+var
+  LLen: Integer;
+begin
+  LLen := DeclNameLen(AItem);
+  if LLen > 0 then
+    Result := Copy(AItem.ItemLabel, 1, LLen)
+  else
+    Result := AItem.ItemLabel;
+end;
 
 constructor TPasSymbolList.Create(const AItems: TArray<TLspCompletionItem>;
   const AOptions: TInsightFilterOptions);
@@ -965,7 +999,7 @@ begin
       end));
   SetLength(FUpper, Length(FAll));
   for LIdx := 0 to High(FAll) do
-    FUpper[LIdx] := FoldUpper(FAll[LIdx].ItemLabel);
+    FUpper[LIdx] := FoldUpper(DeclName(FAll[LIdx]));
   Rebuild('');
 end;
 
@@ -1138,7 +1172,10 @@ begin
       Flush;
       LWrong := True;
     end;
-    LTier := MatchTier(FAll[LIdx].ItemLabel, FUpper[LIdx], LNeedle);
+    if FAll[LIdx].Decl <> 0 then
+      LTier := MatchTier(DeclName(FAll[LIdx]), FUpper[LIdx], LNeedle)
+    else
+      LTier := MatchTier(FAll[LIdx].ItemLabel, FUpper[LIdx], LNeedle);
     // The IDE's Insight Options: without "contain filter" only the names
     // starting with the filter stay; without "starts with first" every
     // match is one run, in the fit-proximity-name order.
@@ -1298,6 +1335,13 @@ begin
   Result := FAll[FVisible[I]].TypeSpans;
 end;
 
+function TPasSymbolList.DeclNameLenOf(I: Integer): Integer;
+begin
+  if (I < 0) or (I > High(FVisible)) then
+    Exit(0);
+  Result := DeclNameLen(FAll[FVisible[I]]);
+end;
+
 procedure TPasSymbolList.SetFilter(const FilterText: string);
 var
   LFilter: string;
@@ -1364,13 +1408,26 @@ begin
   end;
 end;
 
+{ AName is the row AItem as the viewer names its selection: the label, or the
+  label and a `(` - the viewer writes one after a row whose text holds a
+  parameter list, which a declaration row's does (`AdjustClientRect(var
+  Rect: TRect); override;(`, logged 2026-12-23). Compared without it, or
+  such a row is not found and Done inserts the viewer's string as it came. }
+function IsRowText(const AItem: TLspCompletionItem;
+  const AName: string): Boolean;
+begin
+  Result := SameText(AItem.ItemLabel, AName) or
+    (AName.EndsWith('(') and
+     SameText(AItem.ItemLabel, Copy(AName, 1, Length(AName) - 1)));
+end;
+
 function TPasSymbolList.TryGetByName(const AName: string;
   out AItem: TLspCompletionItem): Boolean;
 var
   LIdx: Integer;
 begin
   for LIdx := 0 to High(FAll) do
-    if SameText(FAll[LIdx].ItemLabel, AName) then
+    if IsRowText(FAll[LIdx], AName) then
     begin
       AItem := FAll[LIdx];
       Exit(True);
@@ -1382,7 +1439,7 @@ function TPasSymbolList.TryGetSelected(AIndex: Integer; const AName: string;
   out AItem: TLspCompletionItem): Boolean;
 begin
   if (AIndex >= 0) and (AIndex <= High(FVisible)) and
-     SameText(FAll[FVisible[AIndex]].ItemLabel, AName) then
+     IsRowText(FAll[FVisible[AIndex]], AName) then
   begin
     AItem := FAll[FVisible[AIndex]];
     Exit(True);
@@ -2326,9 +2383,24 @@ var
   LItem: TLspCompletionItem;
   LView: IOTAEditView;
   LPrefixLen: Integer;
-  LInsertMode: Boolean;
+  LInsertMode, LFound: Boolean;
 begin
   DisplayParams := False;
+  // How the list was closed, one line an accept or a cancel: a double click
+  // on a declaration row wrote the row's label and a `(` where Enter writes
+  // its text (Alex, 2026-12-23), and nothing recorded whether this method
+  // ran for it at all.
+  LViewer := nil;
+  if Supports(BorlandIDEServices, IOTACodeInsightServices, LServices) then
+    LServices.GetViewer(LViewer);
+  if Assigned(LViewer) then
+    LspLogToServer(Format('code insight: done accepted=%s closeKey=#%d '
+      + 'index=%d selected="%s" shown=%s', [BoolToStr(Accepted, True),
+      Ord(LViewer.GetCloseKey), LViewer.GetManagerSelectedIndex(Self),
+      LViewer.GetSelectedString, BoolToStr(Assigned(FShownObj), True)]))
+  else
+    LspLogToServer(Format('code insight: done accepted=%s, no viewer',
+      [BoolToStr(Accepted, True)]));
   if not Accepted then
     Exit;
   // Insertion is the manager's job (the interface comment says so): take the
@@ -2346,10 +2418,18 @@ begin
     Exit;
   // A declaration row lists from the method's name on and inserts its whole
   // text - the head word too, where it is not typed yet.
-  if Assigned(FShownObj) and
-     FShownObj.TryGetSelected(LViewer.GetManagerSelectedIndex(Self),
-       LSelected, LItem) and (LItem.NewText <> '') then
-    LSelected := LItem.NewText;
+  // The row's own text otherwise, not the viewer's string: that one may
+  // carry a `(` the row does not (IsRowText).
+  LFound := Assigned(FShownObj) and
+    FShownObj.TryGetSelected(LViewer.GetManagerSelectedIndex(Self),
+      LSelected, LItem);
+  if LFound then
+  begin
+    if LItem.NewText <> '' then
+      LSelected := LItem.NewText
+    else
+      LSelected := LItem.ItemLabel;
+  end;
   LView := CurrentView;
   // INSERT OR OVERWRITE, as the viewer says the user accepted (Tools >
   // Options: Enter and Tab each have a mode). Overwrite is the IDE's own
@@ -2386,9 +2466,7 @@ begin
   // a word kept by an insert-mode accept: `()` there would split it.
   // The selected ROW, not the first of its name: `Foo` and `Foo(X)` are two
   // rows since 0.74.3, and only the second takes `()`.
-  if (LSuffix = '') and Assigned(FShownObj) and
-     FShownObj.TryGetSelected(LViewer.GetManagerSelectedIndex(Self),
-       LSelected, LItem) and LItem.HasParams and
+  if (LSuffix = '') and LFound and LItem.HasParams and
      OptionSetBool(GetOptionSetName, 'CodeCompleteAutoParens', True) then
   begin
     // The completed name may sit in an EXISTING call - caret inside the
@@ -2907,13 +2985,14 @@ const
   cPad = cRowPad;
   cEllipsis = '...';
   // Every text the class column may hold at its widest - the server's
-  // access marks (PropertyAccessMark) and the longest kind word.
-  cClassWidest: array[0..2] of string = ('constructor', 'property (r)',
-    'property (w)');
+  // access marks (PropertyAccessMark) and the longest kind words. The class
+  // heads are in it since 0.97.2: 'class procedure' ran into the name.
+  cClassWidest: array[0..4] of string = ('constructor', 'property (r)',
+    'property (w)', 'class procedure', 'class function');
 var
   LClass, LName, LDetail, LTail, LOldName, LWide, LMark: string;
   LColWidth, LX, LTop, LMatch, LOldHeight, LLimit, LLo, LHi, LMid: Integer;
-  LMarkAt: Integer;
+  LMarkAt, LNameLen: Integer;
   LRun: string;
   LBase, LDim, LTypeColor, LForce, LBar, LOldBrush: TColor;
   LOldBrushStyle: TBrushStyle;
@@ -2970,8 +3049,19 @@ begin
   LName := FShownSymbols.SymbolText[Index];
   LDetail := FShownSymbols.SymbolTypeText[Index];
   LSpans := nil;
+  LNameLen := 0;
   if Assigned(FShownObj) then
+  begin
     LSpans := FShownObj.TypeSpansOf(Index);
+    // A declaration row: the method's name is the name, the rest of the
+    // header the detail - its spans are over that rest (DeclNameLen).
+    LNameLen := FShownObj.DeclNameLenOf(Index);
+    if LNameLen > 0 then
+    begin
+      LDetail := Copy(LName, LNameLen + 1, MaxInt) + LDetail;
+      LName := Copy(LName, 1, LNameLen);
+    end;
+  end;
 
   // The class column is fixed-width - rows must align down the list - and
   // as wide as the widest text it can hold, measured: since 0.95.3 that is
@@ -3156,8 +3246,10 @@ begin
     end;
     // Colours only: bold is the name's alone (Alex, 2026-10-22) - keywords,
     // parameters and types in the palette's colours at regular weight.
+    // A declaration row's detail is a heading's tail: its directives
+    // (override, overload, stdcall ...) are reserved words there.
     PaintSyntaxTextTyped(Canvas, LX, LTop, LDetail, LBase, LSpans,
-      LTypeColor, LTypeStyle, True, LForce, True);
+      LTypeColor, LTypeStyle, True, LForce, True, LNameLen > 0);
     if LCut then
     begin
       Canvas.Font.Color := LBase;

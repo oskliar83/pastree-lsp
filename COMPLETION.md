@@ -490,13 +490,30 @@ wire such a row is:
   not their `label`;
 - `data.decl` - 1 an override, 2 an interface method to implement;
   `data.head` - the head word, for the RAD list's class column;
-- no `detail`, no `hasParams` (no `()` on accept), bucket 10 in `sortText`:
-  after the position's keywords.
+- `data.typeSpans` - the type names in the label AFTER the method's name
+  (0.97.2), as a member's are over its `detail`;
+- no `detail`, no `hasParams` (no `()` on accept);
+- in `sortText` bucket 02 for a method owed to an interface and 03 for one
+  to override - ahead of the position's keywords (08) since 0.97.2 (Alex,
+  2026-12-22: at a member start the methods are what the list is for).
+  PasTree's own bucket for the rows, `cbDeclare`, is its last (10), and
+  until 0.97.2 that is what went out: thirty keywords before the first
+  method.
+
+The RAD list splits the label at the end of the method's name
+(`DeclNameLen`): the name is filtered by and painted bold, the rest is
+painted as a detail, through the editor's palette and the type spans. Until
+0.97.2 the whole header was the name - bold, uncoloured, and a typed `over`
+matched the `override` of every row.
 
 The RAD client keeps `newText` when it differs from the label and inserts it
 on accept (`TPasCodeInsightManager.Done`); VS Code applies the textEdit as
-it is. NOT verified in either IDE yet (2026-12-21): the server's answer was
-checked over stdio, the package only compiled.
+it is. The viewer names its selection with a `(` after a row whose text
+holds a parameter list (`Foo(X: Integer); override;(`), so `Done` finds the
+row without it and inserts the row's own text, never the viewer's string
+(0.97.6; until then such a row went in as its label and the `(`). Verified
+in RAD Studio 13 on 2026-12-23 - Enter, Tab and a double click; not in VS
+Code.
 
 ## Deferred polish (TODO)
 
